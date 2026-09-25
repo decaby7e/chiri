@@ -126,6 +126,26 @@ const getAllDescendantIds = (tasks: Task[], parentUid: string): string[] => {
   return children.flatMap((c) => [c.id, ...getAllDescendantIds(tasks, c.uid)]);
 };
 
+/**
+ * compute a sortOrder for a task inserted between its neighbors that strictly
+ * preserves the new order while leaving every other sibling's sortOrder
+ * untouched. returns undefined when no integer strictly between the neighbors
+ * exists (or the group is a single task), in which case the group must be
+ * renumbered.
+ */
+const computeInsertedSortOrder = (prev: number | undefined, next: number | undefined) => {
+  if (prev === undefined) {
+    // insert before the first task
+    return next !== undefined && next > Number.MIN_SAFE_INTEGER + 1 ? next - 1 : undefined;
+  }
+  if (next === undefined) {
+    // insert after the last task
+    return prev < Number.MAX_SAFE_INTEGER - 1 ? prev + 1 : undefined;
+  }
+  const mid = Math.floor((prev + next) / 2);
+  return mid > prev && mid < next ? mid : undefined;
+};
+
 const buildSortOrderUpdates = (
   tasks: Task[],
   newOrder: Task[],
@@ -136,12 +156,41 @@ const buildSortOrderUpdates = (
 ): Map<string, TaskUpdate> => {
   const updates = new Map<string, TaskUpdate>();
 
-  for (const [index, task] of newOrder.entries()) {
-    updates.set(task.id, {
-      sortOrder: (index + 1) * 100,
-      parentUid: task.id === activeId ? newParentUid : task.parentUid,
-      ...(task.id === activeId ? inheritance : {}),
+  const activeIndex = newOrder.findIndex((t) => t.id === activeId);
+  const activeTask = activeIndex !== -1 ? newOrder[activeIndex] : undefined;
+
+  if (!activeTask) {
+    return updates;
+  }
+
+  const prev = activeIndex > 0 ? newOrder[activeIndex - 1].sortOrder : undefined;
+  const next = activeIndex < newOrder.length - 1 ? newOrder[activeIndex + 1].sortOrder : undefined;
+  const isSoleGroup = prev === undefined && next === undefined;
+  const insertedSortOrder = isSoleGroup ? undefined : computeInsertedSortOrder(prev, next);
+
+  if (isSoleGroup || insertedSortOrder !== undefined) {
+    // only the moved task needs a write: re-assign its parent (and optionally its
+    // sortOrder to slot it between its neighbors). every other sibling keeps its
+    // existing sortOrder, so a reorder is a single server write instead of
+    // re-uploading the whole group.
+    updates.set(activeId, {
+      sortOrder: insertedSortOrder !== undefined ? insertedSortOrder : activeTask.sortOrder,
+      parentUid: newParentUid,
+      ...inheritance,
     });
+  } else {
+    // no integer strictly between the neighbors: renumber the whole group
+    // monotonically to preserve the order.
+    let prevSortOrder = Number.MIN_SAFE_INTEGER;
+    for (const task of newOrder) {
+      const sortOrder = prevSortOrder + 100;
+      updates.set(task.id, {
+        sortOrder,
+        parentUid: task.id === activeId ? newParentUid : task.parentUid,
+        ...(task.id === activeId ? inheritance : {}),
+      });
+      prevSortOrder = sortOrder;
+    }
   }
 
   if (inheritance.calendarId) {

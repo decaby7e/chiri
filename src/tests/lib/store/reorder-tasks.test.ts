@@ -68,4 +68,27 @@ describe('reorderTaskList', () => {
 
     expect(flatten(movedBelowC ?? []).map((task) => task.id)).toEqual(['a', 'c', 'b']);
   });
+
+  it('only rewrites the moved task instead of re-uploading the whole list', () => {
+    const tasks = ['a', 'b', 'c', 'd', 'e', 'f'].map((id, i) =>
+      makeOrderedTask(id, (i + 1) * 100, { synced: true }),
+    );
+
+    // move E to between B and C
+    const reordered =
+      reorderTaskList(tasks, 'e', 'c', flatten(tasks), DEFAULT_SORT_CONFIG, 0) ?? [];
+
+    expect(flatten(reordered).map((task) => task.id)).toEqual(['a', 'b', 'e', 'c', 'd', 'f']);
+
+    // only the moved task should be marked for re-upload
+    expect(reordered.filter((task) => !task.synced).map((task) => task.id)).toEqual(['e']);
+
+    const byId = (id: string) => reordered.find((task) => task.id === id)!;
+    // untouched siblings keep their existing sort order (and stay synced)
+    expect(byId('b').sortOrder).toBe(200);
+    expect(byId('c').sortOrder).toBe(300);
+    // moved task slots strictly between them
+    expect(byId('e').sortOrder).toBeGreaterThan(byId('b').sortOrder);
+    expect(byId('e').sortOrder).toBeLessThan(byId('c').sortOrder);
+  });
 });
