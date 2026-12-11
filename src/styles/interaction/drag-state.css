@@ -3,15 +3,6 @@ html.is-dragging {
   cursor: grabbing !important;
 }
 
-/* Task items are lazily rendered so the list scrolls cheaply, but a drag has
- * to measure every droppable to pick its collision target - and a skipped
- * off-screen row reports no size, which would make collision detection pick
- * the wrong neighbour. Render rows normally for the duration of a drag. */
-html.is-dragging .task-item-lazy {
-  content-visibility: visible;
-  contain-intrinsic-size: none;
-}
-
 html.is-dragging * {
   /* pointer-events is necessary to prevent hover states during dragging, especially in webkit browsers where the drag overlay doesn't block pointer events */
   pointer-events: none !important;

@@ -71,11 +71,6 @@ const getBackgroundClass = (
   return 'bg-white dark:bg-surface-800';
 };
 
-// lets the engine skip layout and paint for rows outside the viewport, so
-// scrolling stays cheap on long lists. the drag overlay is always on screen
-// and must render, so it opts out.
-const getLazyRenderClass = (isOverlay: boolean | undefined) => (isOverlay ? '' : 'task-item-lazy');
-
 const getBorderClass = (isVisuallySelected: boolean, priority: Task['priority']) => {
   if (isVisuallySelected) return '';
   if (priority === 'none') return 'border-surface-300 dark:border-surface-700';
@@ -334,7 +329,6 @@ export const TaskItem = ({
 
   const containerClass = [
     'group relative flex items-start gap-3 pr-3 rounded-lg border outline-hidden',
-    getLazyRenderClass(isOverlay),
     isHighlighted ? 'task-item-transition' : '',
     'focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-offset-2 dark:focus-visible:ring-offset-surface-900',
     taskListDensity === 'compact' ? 'py-2' : 'py-3',

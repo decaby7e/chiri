@@ -1,26 +1,3 @@
-/* Large lists make the engine lay out and paint every row inside the scroll
- * container, which is what makes scrolling a long task list stutter.
- * `content-visibility` lets it skip layout and paint for rows that are not
- * near the viewport, which keeps the per-scroll-frame cost flat no matter how
- * many tasks are loaded.
- *
- * This is only a rendering optimisation: engines without support simply ignore
- * the declarations and every row renders as before.
- *
- * The `auto <length>` form of `contain-intrinsic-size` keeps the scrollbar
- * stable - once a row has been rendered the engine remembers its real size and
- * reuses it, so the scrollbar settles instead of jumping as rows are measured.
- *
- * The placeholder length is the size of a plain single-line row; rows carrying
- * a description or badges are taller and correct themselves once rendered.
- *
- * Dragging opts out via the `html.is-dragging` rule in interaction/drag-state.css.
- */
-.task-item-lazy {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 46px;
-}
-
 /* hide focus ring on task items when not focused via keyboard */
 /* the focus:outline-none class on task items handles keyboard focus */
 /* but we also need to remove any programmatic focus rings */
