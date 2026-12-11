@@ -351,7 +351,19 @@ export const useReorderTasks = () => {
           hasReorderPersistenceChange(tasksBeforeById.get(task.id), task),
         );
 
-        await Promise.all(changedTasks.map((task) => db.updateTask(task.id, task)));
+        // Repeated insertions can exhaust the integer gap and renumber a
+        // whole sibling group. Coalesce SQLite completions too, not just the
+        // synchronous cache save, so that fallback doesn't flood the UI.
+        dataStore.beginBatch();
+        try {
+          const results = await Promise.allSettled(
+            changedTasks.map((task) => db.updateTask(task.id, task)),
+          );
+          const failure = results.find((result) => result.status === 'rejected');
+          if (failure?.status === 'rejected') throw failure.reason;
+        } finally {
+          dataStore.endBatch();
+        }
       }
 
       const oldParentUid = taskBefore?.parentUid;
