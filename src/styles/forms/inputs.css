@@ -4,14 +4,16 @@
   -webkit-user-select: none;
 }
 
-/* date picker styling */
+/* match native date pickers and number steppers to the app theme */
 input[type="date"],
-input[type="datetime-local"] {
+input[type="datetime-local"],
+input[type="number"] {
   color-scheme: light;
 }
 
 .dark input[type="date"],
-.dark input[type="datetime-local"] {
+.dark input[type="datetime-local"],
+.dark input[type="number"] {
   color-scheme: dark;
 }
 
@@ -127,6 +129,8 @@ input[type="range"] {
 
 .dark input[type="checkbox"] {
   border-color: rgb(var(--primary-rgb-500, 59 130 246));
+
+  --tw-ring-offset-color: var(--surface-800, #27272a);
 
   &:hover {
     background-color: rgb(var(--primary-rgb-900, 30 58 138) / 0.3);

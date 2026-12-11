@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { invoke } from '@tauri-apps/api/core';
-import { parseMultiStatus, tauriRequest } from '$lib/http';
+import { tauriRequest } from '$lib/http';
+import { parseMultiStatusXml } from '$lib/multistatus';
 
 const xml = (body: string) => `<?xml version="1.0" encoding="utf-8"?>${body}`;
 
@@ -151,24 +152,68 @@ describe('tauriRequest routing', () => {
   });
 });
 
-describe('parseMultiStatus', () => {
+describe('tauriRequest bearer authentication failures', () => {
+  const bearerCredentials = {
+    username: 'alice',
+    password: '',
+    bearerToken: 'expired-access-token',
+  };
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
+  });
+
+  it('throws a typed error for an authenticated bearer 401', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(
+      httpResponse(401, { 'www-authenticate': 'Bearer error="invalid_token"' }),
+    );
+
+    await expect(
+      tauriRequest('https://calendar.example/dav', 'REPORT', bearerCredentials),
+    ).rejects.toMatchObject({
+      name: 'DetailedError',
+      status: 401,
+      detail: expect.stringContaining('Auth method used: bearer token'),
+    });
+  });
+
+  it('continues returning basic-auth 401 responses for existing handling', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(httpResponse(401));
+
+    await expect(
+      tauriRequest('https://calendar.example/dav', 'PROPFIND', credentials),
+    ).resolves.toMatchObject({ status: 401 });
+  });
+
+  it('does not treat a cross-origin redirect response as an authenticated bearer 401', async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(httpResponse(302, { Location: 'https://untrusted.example/dav' }))
+      .mockResolvedValueOnce(httpResponse(401));
+
+    await expect(
+      tauriRequest('https://calendar.example/dav', 'PROPFIND', bearerCredentials),
+    ).resolves.toMatchObject({ status: 401 });
+  });
+});
+
+describe('parseMultiStatusXml', () => {
   it('returns empty array for empty multistatus', () => {
-    const result = parseMultiStatus(xml('<d:multistatus xmlns:d="DAV:"></d:multistatus>'));
+    const result = parseMultiStatusXml(xml('<d:multistatus xmlns:d="DAV:"></d:multistatus>'));
     expect(result).toEqual([]);
   });
 
   it('throws for malformed XML', () => {
-    expect(() => parseMultiStatus('<not xml lol')).toThrow(/Invalid CalDAV XML response/i);
+    expect(() => parseMultiStatusXml('<not xml lol')).toThrow(/Invalid CalDAV XML response/i);
   });
 
   it('throws when the XML is not a multistatus response', () => {
-    expect(() => parseMultiStatus(xml('<d:error xmlns:d="DAV:"/>'))).toThrow(
+    expect(() => parseMultiStatusXml(xml('<d:error xmlns:d="DAV:"/>'))).toThrow(
       /Invalid CalDAV multistatus response/i,
     );
   });
 
   it('parses a single response with href, status, and props', () => {
-    const result = parseMultiStatus(
+    const result = parseMultiStatusXml(
       xml(`
         <d:multistatus xmlns:d="DAV:">
           <d:response>
@@ -189,7 +234,7 @@ describe('parseMultiStatus', () => {
   });
 
   it('parses multiple responses', () => {
-    const result = parseMultiStatus(
+    const result = parseMultiStatusXml(
       xml(`
         <d:multistatus xmlns:d="DAV:">
           <d:response>
@@ -209,7 +254,7 @@ describe('parseMultiStatus', () => {
   });
 
   it('extracts joined child element names for resourcetype', () => {
-    const result = parseMultiStatus(
+    const result = parseMultiStatusXml(
       xml(`
         <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
           <d:response>
@@ -230,7 +275,7 @@ describe('parseMultiStatus', () => {
   });
 
   it('extracts href from current-user-principal', () => {
-    const result = parseMultiStatus(
+    const result = parseMultiStatusXml(
       xml(`
         <d:multistatus xmlns:d="DAV:">
           <d:response>
@@ -250,7 +295,7 @@ describe('parseMultiStatus', () => {
   });
 
   it('extracts href from calendar-home-set', () => {
-    const result = parseMultiStatus(
+    const result = parseMultiStatusXml(
       xml(`
         <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
           <d:response>
@@ -270,7 +315,7 @@ describe('parseMultiStatus', () => {
   });
 
   it('returns null for current-user-principal without an inner href', () => {
-    const result = parseMultiStatus(
+    const result = parseMultiStatusXml(
       xml(`
         <d:multistatus xmlns:d="DAV:">
           <d:response>
@@ -288,7 +333,7 @@ describe('parseMultiStatus', () => {
   });
 
   it('handles a response with no propstat (empty props)', () => {
-    const result = parseMultiStatus(
+    const result = parseMultiStatusXml(
       xml(`
         <d:multistatus xmlns:d="DAV:">
           <d:response>
@@ -302,7 +347,7 @@ describe('parseMultiStatus', () => {
   });
 
   it('returns empty href when not present', () => {
-    const result = parseMultiStatus(
+    const result = parseMultiStatusXml(
       xml(`
         <d:multistatus xmlns:d="DAV:">
           <d:response>
@@ -315,7 +360,7 @@ describe('parseMultiStatus', () => {
   });
 
   it('returns innerHTML for elements with non-href child elements', () => {
-    const result = parseMultiStatus(
+    const result = parseMultiStatusXml(
       xml(`
         <d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">
           <d:response>
@@ -337,7 +382,7 @@ describe('parseMultiStatus', () => {
   });
 
   it('handles unicode content', () => {
-    const result = parseMultiStatus(
+    const result = parseMultiStatusXml(
       xml(`
         <d:multistatus xmlns:d="DAV:">
           <d:response>

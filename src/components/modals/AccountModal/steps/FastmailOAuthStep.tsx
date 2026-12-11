@@ -8,18 +8,13 @@ import {
 import { useSettingsStore } from '$context/settingsContext';
 import { useAddCalendar, useCreateAccount } from '$hooks/queries/useAccounts';
 import { useSyncQuery } from '$hooks/queries/useSync';
-import {
-  FASTMAIL_CALDAV_URL,
-  startFastmailOAuth,
-  usernameFromPrincipalUrl,
-} from '$lib/auth/fastmail';
+import { fetchTasksForCalendar } from '$lib/account/setup';
+import { FASTMAIL_CALDAV_URL, startFastmailOAuth } from '$lib/auth/fastmail';
 import { CalDAVClient } from '$lib/caldav';
-import { loggers } from '$lib/logger';
-import { queryKeys } from '$lib/queryClient';
-import { ensureTagExists } from '$lib/store/sync';
-import { createTask } from '$lib/store/tasks';
-
-const log = loggers.account;
+import { usernameFromPrincipalUrl } from '$lib/caldav/utils';
+import { queryKeys } from '$lib/query-client';
+import { replaceOAuthAccountAuthorization } from '$lib/store/accounts';
+import type { Account } from '$types/account';
 
 export interface FastmailOAuthStepHandle {
   connect: () => void;
@@ -28,13 +23,14 @@ export interface FastmailOAuthStepHandle {
 }
 
 interface FastmailOAuthStepProps {
+  account?: Account | null;
   onSuccess: () => void;
   onSetupInProgressChange: (inProgress: boolean) => void;
   onConnectStateChange?: (state: { disabled: boolean; loading: boolean }) => void;
 }
 
 export const FastmailOAuthStep = forwardRef<FastmailOAuthStepHandle, FastmailOAuthStepProps>(
-  ({ onSuccess, onSetupInProgressChange, onConnectStateChange }, ref) => {
+  ({ account, onSuccess, onSetupInProgressChange, onConnectStateChange }, ref) => {
     const flowRef = useRef<BrowserAuthFlowStepHandle>(null);
     const queryClient = useQueryClient();
     const createAccountMutation = useCreateAccount();
@@ -73,8 +69,20 @@ export const FastmailOAuthStep = forwardRef<FastmailOAuthStepHandle, FastmailOAu
 
         setPhase('connecting');
 
-        const accountId = crypto.randomUUID();
         const { accessToken, refreshToken, tokenExpiry } = tokens;
+
+        if (account) {
+          const updatedAccount = await replaceOAuthAccountAuthorization(account.id, tokens);
+          await CalDAVClient.reconnect(updatedAccount);
+          syncAll({
+            source: 'account-setup-fastmail',
+            reason: 'completed Fastmail OAuth account reconnection',
+            where: 'FastmailOAuthStep',
+          });
+          return;
+        }
+
+        const accountId = crypto.randomUUID();
 
         const { principalUrl, displayName } = await CalDAVClient.connectWithBearer(
           accountId,
@@ -104,39 +112,18 @@ export const FastmailOAuthStep = forwardRef<FastmailOAuthStepHandle, FastmailOAu
         });
 
         for (const calendar of calendars) {
-          addCalendarMutation.mutate({ accountId: newAccount.id, calendarData: calendar });
+          await addCalendarMutation.mutateAsync({
+            accountId: newAccount.id,
+            calendarData: calendar,
+          });
         }
 
         for (const calendar of calendars) {
-          try {
-            const remoteTasks = await CalDAVClient.getForAccount(newAccount.id).fetchTasks(
-              calendar,
-            );
-            if (!remoteTasks) continue;
-            for (const remoteTask of remoteTasks) {
-              let tagIds: string[] = [];
-              if (remoteTask.categoryId) {
-                const names = remoteTask.categoryId
-                  .split(',')
-                  .map((s: string) => s.trim())
-                  .filter(Boolean);
-                tagIds = names.map((name: string) => ensureTagExists(name));
-              }
-              createTask({ ...remoteTask, tags: tagIds }, { source: 'remote' });
-            }
-          } catch (e) {
-            log.error(`[FastmailOAuth] Failed to fetch tasks for ${calendar.displayName}:`, e);
-          }
+          await fetchTasksForCalendar(newAccount.id, calendar);
         }
 
-        queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
-        queryClient.invalidateQueries({ queryKey: queryKeys.tags.all });
-
-        syncAll({
-          source: 'account-setup-fastmail',
-          reason: 'completed Fastmail OAuth account creation',
-          where: 'FastmailOAuthStep',
-        });
+        await queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
+        await queryClient.invalidateQueries({ queryKey: queryKeys.tags.all });
       } catch (e) {
         if (
           signal.aborted ||

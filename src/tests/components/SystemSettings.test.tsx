@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: mocks.relaunch }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
+vi.mock('$lib/shutdown', () => ({ flushLocalState: vi.fn(async () => {}) }));
 vi.mock('$hooks/system/useAutostart', () => ({
   useAutostart: () => ({ enabled: false, pending: false, error: null, setEnabled: vi.fn() }),
 }));

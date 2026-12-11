@@ -2,43 +2,26 @@
 _default:
   @just --list
 
+set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
+
 alias b := build
-alias c := cargo
+alias c := clippy
 alias d := dev
-alias h := hash
 alias i := install
-alias l := clippy
-alias m := mac-signed-build
 alias u := update
 alias v := vite
-alias g := hooks
+
+[unix]
+h: hash
+
+[macos]
+bs: build-sign
 
 build:
   pnpm run build:app
 
-cargo:
-  cd src-tauri && cargo update
-
-check-workflows:
-  actionlint .github/workflows/*.yml
-  yq '.' .github/workflows/*.yml > /dev/null
-
-clippy:
-  cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-
-dev:
-  pnpm tauri dev
-
-hash:
-  ./scripts/update-hashes.sh
-
-hooks:
-  bash scripts/install-hooks.sh
-
-install: hooks
-  pnpm install
-
-mac-signed-build:
+[macos]
+build-sign:
   #!/usr/bin/env bash
   set -euo pipefail
 
@@ -61,8 +44,35 @@ mac-signed-build:
   APPLE_API_KEY_PATH="$tmp_p8" \
   op run -- pnpm tauri build
 
+[unix]
+check-workflows:
+  actionlint .github/workflows/*.yml
+  yq '.' .github/workflows/*.yml > /dev/null
+
+[windows]
+check-workflows:
+  Get-ChildItem .github/workflows/*.yml -File | ForEach-Object { actionlint $_.FullName }
+  Get-ChildItem .github/workflows/*.yml -File | ForEach-Object { yq '.' $_.FullName | Out-Null }
+
+clippy:
+  cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+dev:
+  pnpm tauri dev
+
+[unix]
+hash:
+  ./scripts/update-hashes.sh
+
+hooks:
+  node scripts/install-hooks.ts
+
+install: hooks
+  pnpm install
+
 update:
   pnpm upgrade -L
+  cargo update --manifest-path src-tauri/Cargo.toml
 
 vite:
   pnpm vite build

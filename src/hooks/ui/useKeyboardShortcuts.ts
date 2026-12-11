@@ -15,6 +15,7 @@ import {
   useSetActiveTag,
   useSetAllTasksView,
   useSetEditorOpen,
+  useSetMoveCompletedTasksToBottom,
   useSetRecentlyDeletedView,
   useSetSearchQuery,
   useSetSelectedTask,
@@ -44,6 +45,7 @@ const BLOCKED_IN_MODAL = new Set([
   'delete',
   'toggle-complete',
   'toggle-show-completed',
+  'toggle-completed-to-bottom',
   'toggle-show-unstarted',
   'nav-up',
   'nav-down',
@@ -114,12 +116,14 @@ export const useKeyboardShortcuts = (options: UseKeyboardShortcutsOptions = {}) 
   const setSelectedTaskMutation = useSetSelectedTask();
   const setEditorOpenMutation = useSetEditorOpen();
   const setShowCompletedMutation = useSetShowCompletedTasks();
+  const setMoveCompletedTasksToBottomMutation = useSetMoveCompletedTasksToBottom();
   const setShowUnstartedMutation = useSetShowUnstartedTasks();
   const { selectedTaskIds, setSelection, clearSelection } = useTaskSelection();
 
   const selectedTaskId = uiState?.selectedTaskId ?? null;
   const activeView = uiState?.activeView ?? 'tasks';
   const showCompletedTasks = uiState?.showCompletedTasks ?? true;
+  const moveCompletedTasksToBottom = uiState?.moveCompletedTasksToBottom ?? false;
   const showUnstartedTasks = uiState?.showUnstartedTasks ?? true;
 
   const { keyboardShortcuts, toggleSidebarCollapsed } = useSettingsStore();
@@ -135,6 +139,10 @@ export const useKeyboardShortcuts = (options: UseKeyboardShortcutsOptions = {}) 
   const { moveTaskToRecentlyDeleted, deleteTasksPermanently } = useTaskDeletion();
   const { isOpen: isConfirmDialogOpen } = useConfirmDialog();
   const { isAnyModalOpen } = useModalState();
+  const taskIndexById = useMemo(
+    () => new Map(flattenedTasks.map((task, index) => [task.id, index])),
+    [flattenedTasks],
+  );
 
   const handleNewTask = useCallback(() => {
     createTaskMutation.mutate({ title: '' });
@@ -143,13 +151,15 @@ export const useKeyboardShortcuts = (options: UseKeyboardShortcutsOptions = {}) 
   const handleSearch = useCallback(() => {
     const searchInput = document.querySelector<HTMLInputElement>('[data-search-input]');
     if (searchInput) {
-      // toggle focus: if already focused, blur it; otherwise focus it
       if (document.activeElement === searchInput) {
-        searchInput.blur();
+        document.querySelector<HTMLButtonElement>('[data-search-close]')?.click();
       } else {
         searchInput.focus();
       }
+      return;
     }
+
+    document.querySelector<HTMLButtonElement>('[data-search-toggle]')?.click();
   }, []);
 
   const handleDelete = useCallback(async () => {
@@ -215,11 +225,11 @@ export const useKeyboardShortcuts = (options: UseKeyboardShortcutsOptions = {}) 
       return;
     }
 
-    const currentIndex = flattenedTasks.findIndex((t) => t.id === selectedTaskId);
+    const currentIndex = taskIndexById.get(selectedTaskId) ?? -1;
     if (currentIndex > 0) {
       setSelectedTaskMutation.mutate(flattenedTasks[currentIndex - 1].id);
     }
-  }, [selectedTaskId, flattenedTasks, setSelectedTaskMutation]);
+  }, [selectedTaskId, flattenedTasks, setSelectedTaskMutation, taskIndexById]);
 
   const handleNavigateDown = useCallback(() => {
     if (flattenedTasks.length === 0) return;
@@ -229,11 +239,11 @@ export const useKeyboardShortcuts = (options: UseKeyboardShortcutsOptions = {}) 
       return;
     }
 
-    const currentIndex = flattenedTasks.findIndex((t) => t.id === selectedTaskId);
+    const currentIndex = taskIndexById.get(selectedTaskId) ?? -1;
     if (currentIndex < flattenedTasks.length - 1) {
       setSelectedTaskMutation.mutate(flattenedTasks[currentIndex + 1].id);
     }
-  }, [selectedTaskId, flattenedTasks, setSelectedTaskMutation]);
+  }, [selectedTaskId, flattenedTasks, setSelectedTaskMutation, taskIndexById]);
 
   const orderedLists = useMemo(
     () => getOrderedListItems(accounts, filters, tags),
@@ -307,6 +317,11 @@ export const useKeyboardShortcuts = (options: UseKeyboardShortcutsOptions = {}) 
     setShowCompletedMutation.mutate(!showCompletedTasks);
   }, [setShowCompletedMutation, showCompletedTasks]);
 
+  const handleToggleCompletedToBottom = useCallback(() => {
+    if (!showCompletedTasks) return;
+    setMoveCompletedTasksToBottomMutation.mutate(!moveCompletedTasksToBottom);
+  }, [setMoveCompletedTasksToBottomMutation, showCompletedTasks, moveCompletedTasksToBottom]);
+
   const handleToggleShowUnstarted = useCallback(() => {
     setShowUnstartedMutation.mutate(!showUnstartedTasks);
   }, [setShowUnstartedMutation, showUnstartedTasks]);
@@ -324,6 +339,7 @@ export const useKeyboardShortcuts = (options: UseKeyboardShortcutsOptions = {}) 
       'toggle-complete': handleToggleComplete,
       'select-all-tasks': handleSelectAllTasks,
       'toggle-show-completed': handleToggleShowCompleted,
+      'toggle-completed-to-bottom': handleToggleCompletedToBottom,
       'toggle-show-unstarted': handleToggleShowUnstarted,
       'nav-up': handleNavigateUp,
       'nav-down': handleNavigateDown,
@@ -342,6 +358,7 @@ export const useKeyboardShortcuts = (options: UseKeyboardShortcutsOptions = {}) 
       handleToggleComplete,
       handleSelectAllTasks,
       handleToggleShowCompleted,
+      handleToggleCompletedToBottom,
       handleToggleShowUnstarted,
       handleNavigateUp,
       handleNavigateDown,

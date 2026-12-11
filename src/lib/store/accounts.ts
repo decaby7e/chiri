@@ -1,9 +1,10 @@
+import { revokeFastmailAuthorization } from '$lib/auth/fastmail';
 import { deleteAppPassword as deleteNextcloudAppPassword } from '$lib/auth/nextcloud';
+import type { OAuthTokens } from '$lib/auth/oauth';
 import { db } from '$lib/database';
 import { loggers } from '$lib/logger';
 import { dataStore } from '$lib/store';
 import type { Account } from '$types/account';
-import { generateUUID } from '$utils/misc';
 
 const log = loggers.dataStore;
 
@@ -35,7 +36,7 @@ export const createAccount = async (accountData: Partial<Account>) => {
   const maxExistingOrder = data.accounts.reduce((max, a) => Math.max(max, a.sortOrder), 0);
 
   const account: Account = {
-    id: accountData.id ?? generateUUID(),
+    id: accountData.id ?? crypto.randomUUID(),
     name: accountData.name ?? 'New Account',
     icon: accountData.icon,
     emoji: accountData.emoji,
@@ -75,11 +76,126 @@ export const updateAccount = (id: string, updates: Partial<Account>) => {
   return updatedAccount;
 };
 
-export const deleteAccount = (id: string) => {
+export const persistOAuthTokens = async (
+  accountId: string,
+  consumedRefreshToken: string,
+  tokens: OAuthTokens,
+) => {
+  await db.updateOAuthTokens(accountId, consumedRefreshToken, tokens);
+
+  const data = dataStore.load();
+  let updatedAccount: Account | undefined;
+  const accounts = data.accounts.map((account) => {
+    if (account.id !== accountId) return account;
+    if (account.caldav?.authType !== 'oauth') {
+      throw new Error(`Cannot publish OAuth tokens for account ${accountId}.`);
+    }
+    if (
+      account.caldav.refreshToken !== consumedRefreshToken &&
+      account.caldav.refreshToken !== tokens.refreshToken
+    ) {
+      throw new Error(
+        `OAuth tokens changed before they could be published for account ${accountId}.`,
+      );
+    }
+
+    updatedAccount = {
+      ...account,
+      caldav: {
+        ...account.caldav,
+        password: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        tokenExpiry: tokens.tokenExpiry,
+      },
+    };
+    return updatedAccount;
+  });
+
+  if (!updatedAccount) {
+    throw new Error(`Cannot publish OAuth tokens for missing account ${accountId}.`);
+  }
+
+  dataStore.save({ ...data, accounts });
+  return updatedAccount;
+};
+
+export const markOAuthReauthorizationRequired = async (
+  accountId: string,
+  expectedRefreshToken: string,
+) => {
+  const current = getAccountById(accountId);
+  if (current?.caldav?.authType !== 'oauth') {
+    throw new Error(`Cannot clear OAuth authorization for account ${accountId}.`);
+  }
+  if (current.caldav.refreshToken !== expectedRefreshToken) return false;
+
+  const cleared = await db.clearOAuthAuthorization(accountId, expectedRefreshToken);
+  if (!cleared) return false;
+
+  const data = dataStore.load();
+  let marked = false;
+  const accounts = data.accounts.map((account) => {
+    if (
+      account.id !== accountId ||
+      account.caldav?.authType !== 'oauth' ||
+      account.caldav.refreshToken !== expectedRefreshToken
+    ) {
+      return account;
+    }
+
+    marked = true;
+    return {
+      ...account,
+      caldav: {
+        ...account.caldav,
+        password: '',
+        refreshToken: undefined,
+        tokenExpiry: undefined,
+      },
+    };
+  });
+  if (!marked) return false;
+  dataStore.save({ ...data, accounts });
+  return true;
+};
+
+export const replaceOAuthAccountAuthorization = async (accountId: string, tokens: OAuthTokens) => {
+  const current = getAccountById(accountId);
+  if (current?.caldav?.authType !== 'oauth') {
+    throw new Error(`Cannot replace OAuth authorization for account ${accountId}.`);
+  }
+
+  await db.replaceOAuthAuthorization(accountId, tokens);
+
+  const data = dataStore.load();
+  let updatedAccount: Account | undefined;
+  const accounts = data.accounts.map((account) => {
+    if (account.id !== accountId || account.caldav?.authType !== 'oauth') return account;
+    updatedAccount = {
+      ...account,
+      caldav: {
+        ...account.caldav,
+        password: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        tokenExpiry: tokens.tokenExpiry,
+      },
+    };
+    return updatedAccount;
+  });
+
+  if (!updatedAccount) {
+    throw new Error(`Cannot publish OAuth authorization for account ${accountId}.`);
+  }
+  dataStore.save({ ...data, accounts });
+  return updatedAccount;
+};
+
+export const deleteAccount = async (id: string) => {
   const data = dataStore.load();
   const newAccounts = data.accounts.filter((acc) => acc.id !== id);
   const deletedAccount = data.accounts.find((acc) => acc.id === id);
   const deletedCalendarIds = deletedAccount?.calendars.map((c) => c.id) ?? [];
+  let fastmailRevocation: Promise<void> | undefined;
 
   if (
     deletedAccount?.caldav?.serverType === 'nextcloud' ||
@@ -92,6 +208,18 @@ export const deleteAccount = (id: string) => {
     )
       .then(() => log.info('Nextcloud app password deleted for account', { accountId: id }))
       .catch((e) => log.warn('Failed to delete Nextcloud app password:', e));
+  }
+
+  if (
+    deletedAccount?.caldav?.serverType === 'fastmail' &&
+    deletedAccount.caldav.authType === 'oauth'
+  ) {
+    fastmailRevocation = revokeFastmailAuthorization({
+      accessToken: deletedAccount.caldav.password,
+      refreshToken: deletedAccount.caldav.refreshToken,
+    })
+      .then(() => log.info('Fastmail authorization revoked for account', { accountId: id }))
+      .catch((e) => log.warn('Failed to revoke Fastmail authorization:', e));
   }
 
   db.deleteAccount(id).catch((e) => log.error('Failed to persist account deletion:', e));
@@ -117,4 +245,6 @@ export const deleteAccount = (id: string) => {
     },
     tasks: data.tasks.filter((task) => task.accountId !== id),
   });
+
+  await fastmailRevocation;
 };

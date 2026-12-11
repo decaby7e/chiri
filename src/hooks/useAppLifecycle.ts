@@ -7,6 +7,7 @@ import { useDeepLink } from '$hooks/system/useDeepLink';
 import { useNotifications } from '$hooks/system/useNotifications';
 import { useTray } from '$hooks/system/useTray';
 import { useCursorPointers } from '$hooks/ui/useCursorPointers';
+import { useFocusOrigin } from '$hooks/ui/useFocusOrigin';
 import { useKeyboardShortcuts } from '$hooks/ui/useKeyboardShortcuts';
 import { useRefreshStaleCursorAfterPointerMutation } from '$hooks/ui/useStaleCursorReset';
 import { useTheme } from '$hooks/ui/useTheme';
@@ -19,6 +20,8 @@ interface UseAppLifecycleOptions {
   lastSyncTime: Date | null;
   onSyncCalendar: SyncQuery['syncCalendar'];
   onTraySync: () => void;
+  onTrayOpenSettings: () => void;
+  onTrayAddAccount: () => void;
   onKeyboardSync: () => void;
   onOpenSettings: () => void;
   onOpenKeyboardShortcuts: () => void;
@@ -30,6 +33,8 @@ export const useAppLifecycle = ({
   lastSyncTime,
   onSyncCalendar,
   onTraySync,
+  onTrayOpenSettings,
+  onTrayAddAccount,
   onKeyboardSync,
   onOpenSettings,
   onOpenKeyboardShortcuts,
@@ -40,10 +45,13 @@ export const useAppLifecycle = ({
     isSyncing: isSyncInProgress,
     lastSyncTime,
     onSyncRequest: onTraySync,
+    onOpenSettings: onTrayOpenSettings,
+    onAddAccount: onTrayAddAccount,
   });
   useAppMenu(isSyncInProgress);
   useTheme();
   useCursorPointers();
+  useFocusOrigin();
   useRefreshStaleCursorAfterPointerMutation();
   useConfirmQuit();
   useDeepLink();

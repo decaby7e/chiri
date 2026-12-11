@@ -4,7 +4,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { queryKeys } from '$lib/queryClient';
+import { queryKeys } from '$lib/query-client';
 import { dataStore } from '$lib/store';
 import {
   createFilter,
@@ -21,9 +21,10 @@ export const useFilters = () => {
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    return dataStore.subscribe(() => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.filters.all });
-    });
+    return dataStore.subscribe(
+      () => queryClient.invalidateQueries({ queryKey: queryKeys.filters.all }),
+      (data) => data.filters,
+    );
   }, [queryClient]);
 
   return useQuery({

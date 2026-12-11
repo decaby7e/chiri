@@ -2,6 +2,7 @@ import type { KeyboardShortcut } from '$types/shortcuts';
 import type {
   AccountSortMode,
   CalendarSortMode,
+  FilterSortMode,
   SortDirection,
   SortMode,
   TagSortMode,
@@ -93,6 +94,17 @@ export const TAG_SORT_OPTIONS: Array<{ value: TagSortMode; label: string }> = [
   { value: 'task-count', label: 'Task Count' },
 ];
 
+export const DEFAULT_FILTER_SORT_CONFIG = {
+  mode: 'manual' as const satisfies FilterSortMode,
+  direction: 'asc' as const satisfies SortDirection,
+};
+
+export const FILTER_SORT_OPTIONS: Array<{ value: FilterSortMode; label: string }> = [
+  { value: 'manual', label: 'Manual' },
+  { value: 'title', label: 'Title' },
+  { value: 'task-count', label: 'Task Count' },
+];
+
 export const SORT_OPTIONS: Array<{ value: SortMode; label: string }> = [
   { value: 'manual', label: 'Manual' },
   { value: 'smart', label: 'Smart Sort' },
@@ -148,12 +160,19 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcut[] = [
     shift: true,
     description: 'Toggle completed tasks',
   },
+  {
+    id: 'toggle-completed-to-bottom',
+    key: 'b',
+    meta: true,
+    shift: true,
+    description: 'Move completed tasks to bottom',
+  },
   { id: 'toggle-show-unstarted', key: 'u', meta: true, description: 'Toggle unstarted tasks' },
   { id: 'nav-up', key: 'ArrowUp', description: 'Navigate to previous task' },
   { id: 'nav-down', key: 'ArrowDown', description: 'Navigate to next task' },
   { id: 'nav-prev-list', key: '[', meta: true, description: 'Go to previous list' },
   { id: 'nav-next-list', key: ']', meta: true, description: 'Go to next list' },
-  { id: 'toggle-sidebar', key: 'e', meta: true, description: 'Toggle sidebar' },
+  { id: 'toggle-sidebar', key: 's', meta: true, shift: true, description: 'Toggle sidebar' },
 ];
 
 export const TASK_LIST_INDENT_SHIFT_SIZE = 28;

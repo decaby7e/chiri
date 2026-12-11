@@ -1,11 +1,9 @@
-import { emit } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SidebarCollapsedView } from '$components/sidebar/SidebarCollapsedView';
-import { SidebarExpandedView } from '$components/sidebar/SidebarExpandedView';
+import { SidebarCollapsedView } from '$components/sidebar/collapsed/SidebarCollapsedView';
+import { SidebarExpandedView } from '$components/sidebar/expanded/SidebarExpandedView';
 import { SidebarHeader } from '$components/sidebar/SidebarHeader';
 import { SidebarOverlays } from '$components/sidebar/SidebarOverlays';
 import { getFilterPresetId } from '$constants/filters';
-import { MENU_EVENTS } from '$constants/menu';
 import { useConnectionStore } from '$context/connectionContext';
 import { useModalState } from '$context/modalStateContext';
 import { useSettingsStore } from '$context/settingsContext';
@@ -24,9 +22,9 @@ import { useSidebarActions } from '$hooks/ui/useSidebarActions';
 import { useSidebarContextMenu } from '$hooks/ui/useSidebarContextMenu';
 import { useSidebarResize } from '$hooks/ui/useSidebarResize';
 import { useSidebarModals } from '$hooks/useSidebarModals';
-import { getSetupErrorInfo } from '$lib/caldav/setup';
+import { getCalDAVErrorInfo } from '$lib/caldav/setup';
 import { exportMobileConfigFile } from '$lib/mobileconfig/export';
-import { toastManager } from '$lib/toastManager';
+import { toastManager } from '$lib/toast-manager';
 import type { Account } from '$types/account';
 import type { KeyboardShortcut } from '$types/shortcuts';
 import { formatShortcut, getModifierJoiner } from '$utils/keyboard';
@@ -238,23 +236,15 @@ export const Sidebar = ({
       } catch (error) {
         toastManager.dismiss(groupKey);
         if (error instanceof AccountConnectionTestCancelledError) return;
-        const setupError = getSetupErrorInfo(
+        const setupError = getCalDAVErrorInfo(
           error,
           'Failed to test CalDAV connection',
           account.caldav?.serverType ?? 'generic',
           account.caldav?.serverUrl ?? '',
         );
-        const errorMessage = setupError.hint
-          ? `${setupError.message} ${setupError.hint}`
-          : setupError.message;
-        toastManager.error(setupError.title, errorMessage, {
+        toastManager.error(setupError.title, setupError.message, {
           groupKey: `connection-test-result-${account.id}`,
-          action: {
-            label: 'Edit Account',
-            onClick: () => {
-              emit(MENU_EVENTS.EDIT_ACCOUNT, { accountId: account.id });
-            },
-          },
+          hint: setupError.hint,
         });
       }
     },
@@ -275,7 +265,7 @@ export const Sidebar = ({
           <div
             ref={resizeHandleRef}
             onMouseDown={handleResizeStart}
-            className={`absolute top-0 right-0 z-10 h-full w-1 cursor-col-resize transition-colors ${isResizing ? 'bg-primary-400 dark:bg-primary-600' : 'hover:bg-primary-400 dark:hover:bg-primary-600'}`}
+            className={`app-sidebar-resize-handle absolute top-0 right-0 z-10 h-full w-1 cursor-col-resize transition-colors ${isResizing ? 'bg-primary-400 dark:bg-primary-600' : 'hover:bg-primary-400 dark:hover:bg-primary-600'}`}
           />
         )}
 
@@ -373,6 +363,10 @@ export const Sidebar = ({
               showFiltersSection,
               showTagsSection,
               sidebarSectionOrder,
+              onToggleLocalSection: toggleLocalSectionCollapsed,
+              onToggleAccountsSection: toggleAccountsSectionCollapsed,
+              onToggleFiltersSection: toggleFiltersSectionCollapsed,
+              onToggleTagsSection: toggleTagsSectionCollapsed,
             }}
             footer={{
               updateAvailable,

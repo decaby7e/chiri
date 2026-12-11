@@ -1,21 +1,19 @@
 import { setDockVisibility } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { BaseDirectory, remove } from '@tauri-apps/plugin-fs';
+import { BaseDirectory, exists, remove } from '@tauri-apps/plugin-fs';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { settingsStore } from '$context/settingsContext';
 import { preloadAutostartState } from '$hooks/system/useAutostart';
-import { db } from '$lib/database';
-import { initLogger, loggers } from '$lib/logger';
+import { loggers } from '$lib/logger';
+import { initAppMenu } from '$lib/menu';
+import { flushTaskSnoozes, initializeTaskSnoozes } from '$lib/notifications/snoozes';
+import { LEGACY_PREFERENCES_KEYS } from '$lib/preferences/persistence';
+import { preferencesRepository } from '$lib/preferences/repository';
 import { dataStore } from '$lib/store';
 import { setActiveFilter, setAllTasksView, setRecentlyDeletedView } from '$lib/store/ui';
-import { initAppMenu } from '$utils/menu';
-import {
-  getTrayHostAvailable,
-  isLinuxPlatform,
-  isMacPlatform,
-  isWindowsPlatform,
-} from '$utils/platform';
+import { getActiveListKey, getCurrentListIndex, getOrderedListItems } from '$utils/navigation';
+import { getTrayHostAvailable, isLinuxPlatform, isMacPlatform } from '$utils/platform';
 
 const log = loggers.bootstrap;
 
@@ -123,24 +121,18 @@ export const applyTrayDefaultForGNOME = async () => {
 };
 
 export const initializeApp = async () => {
-  // initialize logger first so all subsequent logs are captured
-  await initLogger();
   log.info('Starting application initialization...');
 
+  await settingsStore.initialize();
   await applyMacWindowDecorationPreference();
 
-  log.debug('Initializing data store...');
   await dataStore.initialize();
-  log.debug('Data store initialized');
+  await initializeTaskSnoozes();
   applyDefaultLaunchViewPreference();
 
-  const autostartState = await preloadAutostartState().catch((error) => {
+  await preloadAutostartState().catch((error) => {
     log.warn('Failed to preload launch-at-login status:', error);
-    return null;
   });
-  log.debug(
-    `Launch-at-login status: enabled=${autostartState?.enabled ?? 'unknown'}, error=${autostartState?.error ?? 'none'}`,
-  );
 
   await applyMacDockIconPreference();
 
@@ -151,27 +143,65 @@ export const initializeApp = async () => {
 
   await initializeTray();
 
-  log.debug('Getting UI state...');
-  const uiState = await db.getUIState();
-  const sortMode = uiState.sortConfig?.mode ?? 'manual';
-
+  // install the complete menu before the hidden startup window is shown
+  const startupData = dataStore.load();
+  const uiState = startupData.ui;
   const shortcuts = settingsStore.getState().keyboardShortcuts;
   log.debug('Loaded keyboard shortcuts');
+  const caldavAccounts = startupData.accounts.filter((account) => account.caldav);
+  const menuAccounts = caldavAccounts.map((account) => ({
+    id: account.id,
+    name: account.name,
+    calendars: account.calendars.map((calendar) => ({
+      id: calendar.id,
+      displayName: calendar.displayName,
+    })),
+  }));
+  const localCalendars = startupData.accounts
+    .filter((account) => !account.caldav)
+    .flatMap((account) =>
+      account.calendars.map((calendar) => ({
+        id: calendar.id,
+        displayName: calendar.displayName,
+        accountId: account.id,
+      })),
+    );
+  const navigationFilters = [...startupData.filters]
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((filter) => ({ id: filter.id, label: filter.name }));
+  const navigationTags = [...startupData.tags]
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((tag) => ({ id: tag.id, label: tag.name }));
+  const orderedLists = getOrderedListItems(
+    startupData.accounts,
+    startupData.filters,
+    startupData.tags,
+  );
+  const currentListIndex = getCurrentListIndex(orderedLists, uiState);
 
-  // initialize app menu only on macOS
-  const isWindows = isWindowsPlatform();
-  const isMac = isMacPlatform();
-
-  if (isWindows) {
-    log.debug('Windows platform detected (WebView2 runtime); skipping app menu initialization');
-  } else if (!isMac) {
-    log.debug('Non-macOS platform detected; skipping app menu initialization');
-  } else {
-    log.debug('macOS platform detected; initializing app menu');
-    await initAppMenu({
+  if (isMacPlatform()) {
+    void initAppMenu({
       showCompleted: uiState.showCompletedTasks,
-      sortMode,
+      moveCompletedTasksToBottom: uiState.moveCompletedTasksToBottom,
+      showUnstarted: uiState.showUnstartedTasks,
+      sortMode: uiState.sortConfig.mode,
+      sortDirection: uiState.sortConfig.direction,
+      taskGroupMode: uiState.taskGroupConfig.mode,
+      taskGroupDirection: uiState.taskGroupConfig.direction,
+      activeCalendarId: uiState.activeCalendarId,
       shortcuts,
+      accounts: menuAccounts,
+      navigation: {
+        filters: navigationFilters,
+        localCalendars,
+        accountCalendars: menuAccounts,
+        tags: navigationTags,
+        activeListKey: getActiveListKey(uiState),
+        canGoPrevious: currentListIndex > 0,
+        canGoNext: currentListIndex < orderedLists.length - 1,
+      },
+      caldavAccountCount: caldavAccounts.length,
+      isSyncing: false,
     }).catch((error) => {
       log.error('Failed to initialize app menu:', error);
     });
@@ -195,7 +225,7 @@ export const initializeTray = async () => {
 
   try {
     await invoke('initialize_tray', { enabled: true });
-    log.debug('System tray initialized for recovery');
+    log.debug('System tray initialized');
     settingsStore.setSystemTrayAppliedValue(true);
   } catch (error) {
     log.error('Failed to initialize system tray:', error);
@@ -227,10 +257,7 @@ export const shouldShowWindowOnStartup = async () => {
         return false;
       });
 
-  if (!launchedAtLogin) {
-    log.debug('Showing window for normal app launch');
-    return true;
-  }
+  if (!launchedAtLogin || settingsStore.getState().showWindowOnLoginLaunch) return true;
 
   const enableSystemTray = settingsStore.getState().enableSystemTray;
   const trayHostAvailable =
@@ -246,12 +273,6 @@ export const shouldShowWindowOnStartup = async () => {
     return true;
   }
 
-  const showWindowOnLoginLaunch = settingsStore.getState().showWindowOnLoginLaunch;
-  if (showWindowOnLoginLaunch) {
-    log.info('Showing window for login/autostart launch because startup window setting is enabled');
-    return true;
-  }
-
   log.info('Keeping window hidden for login/autostart launch');
   return false;
 };
@@ -262,20 +283,49 @@ export const shouldShowWindowOnStartup = async () => {
 export const deleteDatabase = async () => {
   try {
     log.warn('Deleting database file...');
+    await flushTaskSnoozes();
     const baseDir = isMacPlatform() ? BaseDirectory.AppLocalData : BaseDirectory.AppConfig;
     await remove('chiri.db', { baseDir });
     log.info('Database file deleted successfully');
 
-    // reset user preferences along with the database
-    log.info('Resetting user preferences...');
-    settingsStore.resetSettings();
-    log.info('User preferences reset successfully');
-
     // relaunch the app so migrations run on the fresh database
     log.info('Relaunching app to reinitialize database...');
+    await settingsStore.flush();
     await relaunch();
   } catch (error) {
     log.error('Failed to delete database:', error);
+    throw error;
+  }
+};
+
+export const resetPreferences = async () => {
+  try {
+    log.warn('Resetting user preferences...');
+
+    try {
+      settingsStore.resetSettings();
+      await settingsStore.flush();
+    } catch (error) {
+      log.warn('Could not write default preferences; removing the database files instead:', error);
+      await preferencesRepository.close().catch(() => undefined);
+
+      const baseDir = isMacPlatform() ? BaseDirectory.AppLocalData : BaseDirectory.AppConfig;
+      for (const file of ['preferences.db', 'preferences.db-wal', 'preferences.db-shm']) {
+        if (await exists(file, { baseDir })) await remove(file, { baseDir });
+      }
+    }
+
+    for (const key of LEGACY_PREFERENCES_KEYS) {
+      try {
+        localStorage.removeItem(key);
+      } catch (error) {
+        log.warn(`Could not remove legacy preferences from ${key}:`, error);
+      }
+    }
+    log.info('User preferences reset successfully');
+    await relaunch();
+  } catch (error) {
+    log.error('Failed to reset user preferences:', error);
     throw error;
   }
 };

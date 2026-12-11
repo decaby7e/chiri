@@ -1,4 +1,5 @@
 import DatabasePlugin from '@tauri-apps/plugin-sql';
+import type { OAuthTokens } from '$lib/auth/oauth';
 import type { CalDAVTaskObject } from '$lib/caldav/types';
 import * as accountOps from '$lib/database/accounts';
 import * as caldavTaskObjectOps from '$lib/database/caldav';
@@ -7,6 +8,7 @@ import * as filterOps from '$lib/database/filters';
 import * as historyOps from '$lib/database/history';
 import * as pendingOps from '$lib/database/pending';
 import * as snapshotOps from '$lib/database/snapshot';
+import * as snoozeOps from '$lib/database/snoozes';
 import * as pushOps from '$lib/database/subscriptions';
 import * as tagOps from '$lib/database/tags';
 import * as taskOps from '$lib/database/tasks';
@@ -19,6 +21,7 @@ import type { PushSubscription } from '$types/push/webdav';
 import type {
   AccountSortConfig,
   CalendarSortConfig,
+  FilterSortConfig,
   SortConfig,
   TagSortConfig,
   TaskGroupConfig,
@@ -41,9 +44,9 @@ class Database {
     if (this.connection) return;
     try {
       this.connection = await DatabasePlugin.load(DB_NAME);
-      this.log.info('Connected to SQLite database');
+      this.log.debug('Opened chiri.db');
     } catch (error) {
-      this.log.error('Failed to connect:', error);
+      this.log.error('Failed to open chiri.db:', error);
       throw error;
     }
   }
@@ -82,6 +85,18 @@ class Database {
     const result = await accountOps.updateAccount(await this.conn(), id, updates);
     this.notify();
     return result;
+  }
+
+  async updateOAuthTokens(accountId: string, consumedRefreshToken: string, tokens: OAuthTokens) {
+    return accountOps.updateOAuthTokens(await this.conn(), accountId, consumedRefreshToken, tokens);
+  }
+
+  async clearOAuthAuthorization(accountId: string, expectedRefreshToken: string) {
+    return accountOps.clearOAuthAuthorization(await this.conn(), accountId, expectedRefreshToken);
+  }
+
+  async replaceOAuthAuthorization(accountId: string, tokens: OAuthTokens) {
+    return accountOps.replaceOAuthAuthorization(await this.conn(), accountId, tokens);
   }
 
   async deleteAccount(id: string) {
@@ -140,6 +155,18 @@ class Database {
     return result;
   }
 
+  async createTasks(data: Task[], options: { notify?: boolean } = {}) {
+    const result = await taskOps.createTasks(await this.conn(), data);
+    if (options.notify !== false) this.notify();
+    return result;
+  }
+
+  async upsertTasks(data: Task[], options: { notify?: boolean } = {}) {
+    const result = await taskOps.upsertTasks(await this.conn(), data);
+    if (options.notify !== false) this.notify();
+    return result;
+  }
+
   async updateTask(id: string, updates: Partial<Task>) {
     const result = await taskOps.updateTask(await this.conn(), id, updates);
     this.notify();
@@ -174,6 +201,27 @@ class Database {
   async toggleTaskComplete(id: string) {
     await taskOps.toggleTaskComplete(await this.conn(), id);
     this.notify();
+  }
+
+  // notification snoozes
+  async getTaskSnoozes(now?: number) {
+    return snoozeOps.getTaskSnoozes(await this.conn(), now);
+  }
+
+  async setTaskSnooze(taskId: string, snoozedUntil: number) {
+    return snoozeOps.setTaskSnooze(await this.conn(), taskId, snoozedUntil);
+  }
+
+  async clearTaskSnooze(taskId: string) {
+    return snoozeOps.clearTaskSnooze(await this.conn(), taskId);
+  }
+
+  async hasImportedLegacyTaskSnoozes() {
+    return snoozeOps.hasImportedLegacyTaskSnoozes(await this.conn());
+  }
+
+  async importLegacyTaskSnoozes(snoozes: Array<[string, number]>) {
+    return snoozeOps.importLegacyTaskSnoozes(await this.conn(), snoozes);
   }
 
   // tags
@@ -263,9 +311,9 @@ class Database {
     this.notify();
   }
 
-  async setSelectedTask(id: string | null) {
+  async setSelectedTask(id: string | null, options: { notify?: boolean } = {}) {
     await uiOps.setSelectedTask(await this.conn(), id);
-    this.notify();
+    if (options.notify !== false) this.notify();
   }
 
   async setEditorOpen(open: boolean) {
@@ -273,9 +321,9 @@ class Database {
     this.notify();
   }
 
-  async setSearchQuery(query: string) {
+  async setSearchQuery(query: string, options: { notify?: boolean } = {}) {
     await uiOps.setSearchQuery(await this.conn(), query);
-    this.notify();
+    if (options.notify !== false) this.notify();
   }
 
   async setSortConfig(config: SortConfig) {
@@ -303,6 +351,11 @@ class Database {
     this.notify();
   }
 
+  async setFilterSortConfig(config: FilterSortConfig) {
+    await uiOps.setFilterSortConfig(await this.conn(), config);
+    this.notify();
+  }
+
   async setShowCompletedTasks(show: boolean) {
     await uiOps.setShowCompletedTasks(await this.conn(), show);
     this.notify();
@@ -321,6 +374,12 @@ class Database {
   // history
   async logHistoryForTaskUpdate(taskUid: string, oldTask: Task, updates: Partial<Task>) {
     return historyOps.logHistoryForTaskUpdate(await this.conn(), taskUid, oldTask, updates);
+  }
+
+  async logHistoryForTaskUpdates(
+    taskUpdates: Array<{ taskUid: string; oldTask: Task; updates: Partial<Task> }>,
+  ) {
+    return historyOps.logHistoryForTaskUpdates(await this.conn(), taskUpdates);
   }
 
   async logTaskChange(
@@ -344,6 +403,11 @@ class Database {
   async addPendingDeletion(deletion: PendingDeletion) {
     await pendingOps.addPendingDeletion(await this.conn(), deletion);
     this.notify();
+  }
+
+  async addPendingDeletions(deletions: PendingDeletion[], options: { notify?: boolean } = {}) {
+    await pendingOps.addPendingDeletions(await this.conn(), deletions);
+    if (options.notify !== false) this.notify();
   }
 
   async clearPendingDeletion(uid: string) {
@@ -373,6 +437,12 @@ class Database {
   async upsertCalDAVTaskObject(object: CalDAVTaskObject) {
     await caldavTaskObjectOps.upsertCalDAVTaskObject(await this.conn(), object);
     this.notify();
+  }
+
+  async upsertCalDAVTaskObjects(objects: CalDAVTaskObject[], options: { notify?: boolean } = {}) {
+    const result = await caldavTaskObjectOps.upsertCalDAVTaskObjects(await this.conn(), objects);
+    if (options.notify !== false) this.notify();
+    return result;
   }
 
   async removeCalDAVTaskObjectByUid(taskUid: string) {

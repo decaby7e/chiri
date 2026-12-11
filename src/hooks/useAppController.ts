@@ -15,6 +15,7 @@ export const useAppController = (
     showImport,
     showAccountModal,
     editingAccountId,
+    reauthorizingAccountId,
     accountModalZIndex,
     showCreateCalendar,
     createCalendarAccountId,
@@ -54,6 +55,7 @@ export const useAppController = (
       showAccountModal,
       accountModalZIndex,
       editingAccountId,
+      reauthorizingAccountId,
       showCreateCalendar,
       settingsInitialTab,
       createCalendarAccountId,
@@ -81,6 +83,7 @@ export const useAppController = (
       closeMobileConfigExport,
     },
     commands: {
+      openAccount: commands.openAccount,
       openSettings: commands.openSettings,
     },
   };

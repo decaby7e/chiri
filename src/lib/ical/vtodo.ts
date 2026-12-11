@@ -11,7 +11,7 @@ import {
 import { loggers } from '$lib/logger';
 import { getAllTags } from '$lib/store/tags';
 import type { Priority, Reminder, Status, Task } from '$types/task/model';
-import { generateUUID } from '$utils/misc';
+import { normalizeTagColor } from '$utils/color/tag';
 
 const log = loggers.iCal;
 
@@ -147,14 +147,6 @@ const icalToPriority = (priority: number): Priority => {
   if (priority >= 1 && priority <= 4) return 'high';
   if (priority === 5) return 'medium';
   return 'low';
-};
-
-const HEX_COLOR_PATTERN = /^[0-9A-F]{6}$/i;
-
-const normalizeTagColor = (value: string) => {
-  const normalized = value.trim().replace(/^#/, '').toUpperCase();
-  if (!HEX_COLOR_PATTERN.test(normalized)) return undefined;
-  return `#${normalized}`;
 };
 
 const toIcalHexColor = (value: string) => {
@@ -691,7 +683,7 @@ export const parsedVTodoToTask = (
     reminders = parsed.alarms
       .filter((a) => a.trigger)
       .map((a) => ({
-        id: generateUUID(),
+        id: crypto.randomUUID(),
         trigger: a.trigger!,
         relativeOffset: a.relativeOffset,
         relatedTo: a.relatedTo,
@@ -712,8 +704,8 @@ export const parsedVTodoToTask = (
   const taskStatus = icalStatusToTaskStatus(parsed.status);
 
   return {
-    id: generateUUID(),
-    uid: parsed.uid ?? generateUUID(),
+    id: crypto.randomUUID(),
+    uid: parsed.uid ?? crypto.randomUUID(),
     etag: overrides.etag,
     href: overrides.href,
     title: parsed.summary ?? 'Untitled Task',
@@ -778,5 +770,5 @@ export const vtodoToTask = (
  * generate a unique iCalendar UID
  */
 export const generateICalUid = () => {
-  return `${generateUUID()}@chiri`;
+  return `${crypto.randomUUID()}@chiri`;
 };

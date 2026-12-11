@@ -1,6 +1,7 @@
 import {
   DEFAULT_ACCOUNT_SORT_CONFIG,
   DEFAULT_CALENDAR_SORT_CONFIG,
+  DEFAULT_FILTER_SORT_CONFIG,
   DEFAULT_SORT_CONFIG,
   DEFAULT_TAG_SORT_CONFIG,
   DEFAULT_TASK_GROUP_CONFIG,
@@ -25,6 +26,7 @@ export const defaultUIState: UIState = {
   accountSortConfig: DEFAULT_ACCOUNT_SORT_CONFIG,
   calendarSortConfig: DEFAULT_CALENDAR_SORT_CONFIG,
   tagSortConfig: DEFAULT_TAG_SORT_CONFIG,
+  filterSortConfig: DEFAULT_FILTER_SORT_CONFIG,
   showCompletedTasks: true,
   moveCompletedTasksToBottom: false,
   showUnstartedTasks: true,
@@ -49,16 +51,35 @@ class Store {
   private notifyPending = false;
   private unsubscribeDatabase: (() => void) | null = null;
 
-  subscribe(listener: DataChangeListener) {
-    this.listeners.add(listener);
-    // SQLite completions must use the same batching gate as cache writes.
-    // A direct subscription per listener both bypassed batching and leaked
-    // invalidation callbacks whenever a component unmounted.
+  subscribe(listener: DataChangeListener): () => void;
+  subscribe<T>(
+    listener: DataChangeListener,
+    selector: (data: DataStore) => T,
+    isEqual?: (previous: T, next: T) => boolean,
+  ): () => void;
+  subscribe<T>(
+    listener: DataChangeListener,
+    selector?: (data: DataStore) => T,
+    isEqual: (previous: T, next: T) => boolean = Object.is,
+  ) {
+    let selectedValue = selector?.(this.load());
+    const handleChange = () => {
+      if (selector) {
+        const nextValue = selector(this.load());
+        if (isEqual(selectedValue as T, nextValue)) return;
+        selectedValue = nextValue;
+      }
+      listener();
+    };
+
+    this.listeners.add(handleChange);
+    // SQLite completions must use the same batching gate as cache writes, so
+    // route them through one shared subscription instead of one per listener.
     if (!this.unsubscribeDatabase) {
       this.unsubscribeDatabase = db.subscribe(() => this.notify());
     }
     return () => {
-      this.listeners.delete(listener);
+      this.listeners.delete(handleChange);
       if (this.listeners.size === 0) {
         this.unsubscribeDatabase?.();
         this.unsubscribeDatabase = null;
@@ -109,7 +130,7 @@ class Store {
       }
       await this.refreshCache();
       this.initialized = true;
-      log.info('Data store initialized with SQLite');
+      log.debug('Data store initialized');
     })();
 
     return this.initPromise;
@@ -133,6 +154,10 @@ class Store {
 
   save(data: DataStore) {
     this.cache = data;
+    if (this.batchDepth > 0) {
+      this.notifyPending = true;
+      return;
+    }
     this.notify();
   }
 

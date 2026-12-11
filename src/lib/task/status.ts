@@ -2,6 +2,12 @@ import type { Status, Task } from '$types/task/model';
 
 type CurrentTaskState = Pick<Task, 'percentComplete' | 'completedAt'>;
 
+/**
+ * a task that still shows up as work to do: not deleted, completed or cancelled
+ */
+export const isActiveTask = (task: Pick<Task, 'deletedAt' | 'status'>) =>
+  !task.deletedAt && task.status !== 'completed' && task.status !== 'cancelled';
+
 export const getPercentCompleteForStatus = (
   status: Status,
   currentPercentComplete?: number,
@@ -28,6 +34,18 @@ export const getTaskStatusAfterCompletionToggle = (
   }
   return 'completed';
 };
+
+const completionToggleLabels: Record<Status, string> = {
+  'needs-action': 'Mark complete',
+  'in-process': 'In Progress',
+  completed: 'Completed, click to reopen',
+  cancelled: 'Cancelled',
+};
+
+/**
+ * accessible name for a checkbox that toggles a task's completion
+ */
+export const getCompletionToggleLabel = (status: Status) => completionToggleLabels[status];
 
 export const getNewTaskPercentComplete = (
   taskStatus: Status | undefined,

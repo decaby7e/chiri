@@ -1,5 +1,5 @@
 mod commands;
-mod events;
+pub(crate) mod events;
 mod setup;
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -11,7 +11,10 @@ use crate::linux;
 #[cfg(target_os = "macos")]
 use crate::macos;
 
-use crate::{http, install, logging, notifications, onboarding, push, schema, tray, utils, window};
+use crate::{
+    http, install, logging, notifications, onboarding, preferences, push, schema, tray, utils,
+    window,
+};
 
 type AppRuntime = tauri::Wry;
 
@@ -46,6 +49,7 @@ pub fn run() {
         .plugin(
             SqlBuilder::default()
                 .add_migrations("sqlite:chiri.db", schema::get_migrations())
+                .add_migrations("sqlite:preferences.db", preferences::get_migrations())
                 .build(),
         )
         .manage(tray::TrayState::default())
@@ -58,6 +62,9 @@ pub fn run() {
     let builder = builder
         .manage(renderer_preferences)
         .manage(push::kunifiedpush::UnifiedPushState::default());
+
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(macos::menu::startup_menu);
 
     builder
         .invoke_handler(tauri::generate_handler![
@@ -130,7 +137,7 @@ pub fn run() {
             tray::commands::get_tray_host_available,
             tray::commands::initialize_tray,
             tray::commands::set_tray_visible,
-            tray::commands::update_tray_sync_enabled,
+            tray::commands::update_tray_accounts,
             tray::commands::update_tray_sync_time,
             utils::fs::read_file_bytes,
             utils::markdown::parse_and_sanitize_markdown,

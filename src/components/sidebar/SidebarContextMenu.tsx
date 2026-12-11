@@ -1,10 +1,11 @@
 import type { MouseEventHandler } from 'react';
 import { FloatingLayerFrame } from '$components/FloatingLayerFrame';
 import { SidebarAccountItemContextMenu } from '$components/sidebar/SidebarAccountItemContextMenu';
-import { SidebarAccountsContextMenu } from '$components/sidebar/SidebarAccountsContextMenu';
+import { SidebarAccountsSectionContextMenu } from '$components/sidebar/SidebarAccountsSectionContextMenu';
 import { SidebarCalendarContextMenu } from '$components/sidebar/SidebarCalendarContextMenu';
 import { SidebarFilterItemContextMenu } from '$components/sidebar/SidebarFilterItemContextMenu';
 import { SidebarTagItemContextMenu } from '$components/sidebar/SidebarTagItemContextMenu';
+import type { SyncTrigger } from '$hooks/queries/useSync';
 import type { Account } from '$types/account';
 
 interface ContextMenuState {
@@ -20,7 +21,7 @@ interface SidebarContextMenuProps {
   accounts: Account[];
   syncingCalendarId: string | null;
   testingAccountIds: Readonly<Record<string, true>>;
-  syncCalendar: (calendarId: string) => Promise<void>;
+  syncCalendar: (calendarId: string, trigger?: SyncTrigger) => Promise<void>;
   onClose: () => void;
   onPointerClose?: MouseEventHandler<HTMLDivElement>;
   onEditAccount: (account: Account) => void;
@@ -107,7 +108,7 @@ export const SidebarContextMenu = ({
       )}
 
       {contextMenu.type === 'accounts-section' && (
-        <SidebarAccountsContextMenu
+        <SidebarAccountsSectionContextMenu
           onClose={onClose}
           onExpandAll={onExpandAll}
           onCollapseAll={onCollapseAll}

@@ -7,7 +7,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { log } from '$lib/caldav/utils';
-import { base64UrlEncode, generateWebPushKeyPair } from '$lib/push/keys';
+import { generateWebPushKeyPair } from '$lib/push/keys';
 import type { Calendar } from '$types/calendar';
 import type { PushProviderSubscriptionDiagnostics } from '$types/push/diagnostics';
 import type { NtfyProviderConfig, PushMessageHandler } from '$types/push/providers';
@@ -17,6 +17,7 @@ import type {
   PushSubscription,
   WebPushKeyPair,
 } from '$types/push/webdav';
+import { base64UrlEncode } from '$utils/misc';
 
 export const DEFAULT_NTFY_SERVER_URL = 'https://ntfy.sh';
 const DEFAULT_NTFY_PROVIDER_CONFIG: NtfyProviderConfig = {
@@ -450,6 +451,7 @@ export const getNtfyProviderSubscriptionDiagnostics = (
 };
 
 export const stopAllNtfyProviderListeners = () => {
+  const stopped = activeNtfyProviderSubscriptions.size;
   for (const subscription of activeNtfyProviderSubscriptions.values()) {
     subscription.starting = false;
     subscription.listening = false;
@@ -460,5 +462,5 @@ export const stopAllNtfyProviderListeners = () => {
   void invoke('stop_all_ntfy_sse_listeners').catch((error) => {
     log.warn('Failed to stop native ntfy SSE listeners:', error);
   });
-  log.info('Stopped all ntfy subscriptions');
+  if (stopped > 0) log.info(`Stopped ${stopped} ntfy subscription(s)`);
 };

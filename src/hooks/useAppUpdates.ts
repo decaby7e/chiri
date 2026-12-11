@@ -2,7 +2,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { useCallback, useState } from 'react';
 import { useUpdateChecker } from '$hooks/system/useUpdateChecker';
 import { useChangelog } from '$hooks/useChangelog';
-import { toastManager } from '$lib/toastManager';
+import { toastManager } from '$lib/toast-manager';
 
 export const useAppUpdates = () => {
   const [showUpdateModal, setShowUpdateModal] = useState(false);
@@ -14,6 +14,7 @@ export const useAppUpdates = () => {
     dismissUpdate,
     isDownloading,
     downloadProgress,
+    isInstalling,
     error: updateError,
   } = useUpdateChecker();
 
@@ -24,7 +25,10 @@ export const useAppUpdates = () => {
   const showChangelogFromMenu = useCallback(async () => {
     toastManager.info('Loading release notes...', null, { groupKey: 'changelog-loading' });
     if (updateAvailable?.body) {
-      await openChangelog(updateAvailable.version, updateAvailable.body, updateAvailable.date);
+      await openChangelog(updateAvailable.version, {
+        body: updateAvailable.body,
+        date: updateAvailable.date,
+      });
       toastManager.dismiss('changelog-loading');
       return;
     }
@@ -40,6 +44,7 @@ export const useAppUpdates = () => {
     updateAvailable,
     isDownloading,
     downloadProgress,
+    isInstalling,
     updateError,
     downloadAndInstall,
     dismissUpdate,

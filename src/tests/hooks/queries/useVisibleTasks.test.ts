@@ -19,7 +19,7 @@ vi.mock('$context/settingsContext', () => ({
   },
 }));
 
-vi.mock('$lib/toastManager', () => ({
+vi.mock('$lib/toast-manager', () => ({
   toastManager: { success: vi.fn(), error: vi.fn() },
 }));
 
@@ -71,6 +71,31 @@ describe('getVisibleTasks', () => {
     seedStore([parent, child], 'recently-deleted');
 
     expect(getVisibleIds('recently-deleted')).toEqual([{ id: 'child', depth: 0 }]);
+  });
+
+  it('indexes child-title search matches without rescanning the task array per task', () => {
+    const parent = makeTask({ id: 'parent', uid: 'parent-uid', title: 'Project' });
+    const matchingChild = makeTask({
+      id: 'matching-child',
+      uid: 'matching-child-uid',
+      parentUid: parent.uid,
+      title: 'Needle task',
+    });
+    const unrelated = Array.from({ length: 100 }, (_, index) =>
+      makeTask({ id: `other-${index}`, uid: `other-uid-${index}`, title: `Other ${index}` }),
+    );
+    const tasks = [parent, matchingChild, ...unrelated];
+    seedStore(tasks, 'tasks');
+    dataStore.save({
+      ...dataStore.load(),
+      ui: { ...dataStore.load().ui, searchQuery: 'needle' },
+    });
+    const taskArrayFilter = vi.spyOn(tasks, 'filter');
+
+    const filteredTasks = getFilteredTasks();
+
+    expect(filteredTasks.map((task) => task.id)).toEqual(['parent', 'matching-child']);
+    expect(taskArrayFilter).toHaveBeenCalledOnce();
   });
 
   it('keeps deleted subtasks nested when their deleted parent is visible', () => {

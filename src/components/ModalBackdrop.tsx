@@ -1,4 +1,4 @@
-import type { DragEventHandler, ReactNode } from 'react';
+import type { DragEventHandler, ReactNode, Ref } from 'react';
 
 interface ModalBackdropProps {
   children: ReactNode;
@@ -8,6 +8,8 @@ interface ModalBackdropProps {
   onDragLeave?: DragEventHandler<HTMLDivElement>;
   className?: string;
   backdropClassName?: string;
+  /** the dim element, e.g. to read how far its fade-in got before the layer closes */
+  dimRef?: Ref<HTMLDivElement>;
   zIndex?: string;
   animate?: boolean;
   animateFromDimmed?: boolean;
@@ -28,6 +30,7 @@ export const ModalBackdrop = ({
   onDragLeave,
   className = '',
   backdropClassName = 'bg-black/50',
+  dimRef,
   zIndex = 'z-60',
   animate = true,
   animateFromDimmed = false,
@@ -36,12 +39,14 @@ export const ModalBackdrop = ({
   // biome-ignore lint/a11y/noStaticElementInteractions: import modals need drag handlers on the backdrop to prevent browser file navigation
   <div
     role="presentation"
+    data-modal-backdrop-layer
     className={`modal-backdrop-layer pointer-events-none fixed inset-0 ${zIndex} flex items-center justify-center ${animate ? 'motion-safe:animate-fade-in' : animateFromDimmed ? 'motion-safe:animate-fade-in-from-dimmed' : ''} ${className}`}
     onDrop={onDrop}
     onDragOver={onDragOver}
     onDragLeave={onDragLeave}
   >
     <div
+      ref={dimRef}
       aria-hidden="true"
       className={`pointer-events-none absolute inset-0 ${backdropClassName}`}
     />

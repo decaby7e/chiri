@@ -1,4 +1,3 @@
-import { emit } from '@tauri-apps/api/event';
 import Activity from 'lucide-react/icons/activity';
 import Download from 'lucide-react/icons/download';
 import Edit2 from 'lucide-react/icons/edit-2';
@@ -7,8 +6,11 @@ import RefreshCw from 'lucide-react/icons/refresh-cw';
 import Share2 from 'lucide-react/icons/share-2';
 import Trash2 from 'lucide-react/icons/trash-2';
 import { LoadingSpinner } from '$components/LoadingSpinner';
-import { MENU_EVENTS } from '$constants/menu';
-import { toastManager } from '$lib/toastManager';
+import type { SyncTrigger } from '$hooks/queries/useSync';
+import { getCalDAVErrorInfo } from '$lib/caldav/setup';
+import { getErrorMessage } from '$lib/http';
+import { ensureAccountConnected } from '$lib/store/sync';
+import { toastManager } from '$lib/toast-manager';
 import type { Account } from '$types/account';
 
 interface SidebarAccountItemContextMenuProps {
@@ -16,7 +18,7 @@ interface SidebarAccountItemContextMenuProps {
   accounts: Account[];
   syncingCalendarId: string | null;
   testingAccountIds: Readonly<Record<string, true>>;
-  syncCalendar: (calendarId: string) => Promise<void>;
+  syncCalendar: (calendarId: string, trigger?: SyncTrigger) => Promise<void>;
   onClose: () => void;
   onTestConnection: (account: Account) => void;
   onEditAccount: (account: Account) => void;
@@ -52,26 +54,52 @@ export const SidebarAccountItemContextMenu = ({
         <>
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
               onClose();
-              if (account) {
-                for (const calendar of account.calendars) {
-                  syncCalendar(calendar.id).catch((error) => {
-                    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-                    toastManager.error(
-                      `Calendar sync failed: ${calendar.displayName || 'Unknown'}`,
-                      errorMessage,
-                      {
-                        groupKey: `sync-error-calendar-${calendar.id}`,
-                        action: {
-                          label: 'Edit Account',
-                          onClick: () => {
-                            emit(MENU_EVENTS.EDIT_ACCOUNT, { accountId: account.id });
-                          },
-                        },
-                      },
-                    );
+              if (!account) return;
+
+              try {
+                await ensureAccountConnected(account);
+              } catch (error) {
+                const errorMessage = getErrorMessage(error);
+                const errorInfo = getCalDAVErrorInfo(
+                  error,
+                  'Account sync failed',
+                  account.caldav?.serverType ?? 'generic',
+                  account.caldav?.serverUrl ?? '',
+                  'account-sync',
+                );
+                toastManager.error(`Account sync failed: ${account.name}`, errorMessage, {
+                  groupKey: `sync-error-account-${account.id}`,
+                  hint: errorInfo.hint,
+                });
+                return;
+              }
+
+              for (const calendar of account.calendars) {
+                try {
+                  await syncCalendar(calendar.id, {
+                    source: 'sidebar-account-context-menu',
+                    reason: 'user selected sync for an account from the sidebar context menu',
+                    where: 'SidebarAccountItemContextMenu',
                   });
+                } catch (error) {
+                  const errorMessage = getErrorMessage(error);
+                  const errorInfo = getCalDAVErrorInfo(
+                    error,
+                    'Calendar sync failed',
+                    account.caldav?.serverType ?? 'generic',
+                    account.caldav?.serverUrl ?? '',
+                    'calendar-sync',
+                  );
+                  toastManager.error(
+                    `Calendar sync failed: ${calendar.displayName || 'Unknown'}`,
+                    errorMessage,
+                    {
+                      groupKey: `sync-error-calendar-${calendar.id}`,
+                      hint: errorInfo.hint,
+                    },
+                  );
                 }
               }
             }}

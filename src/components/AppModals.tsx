@@ -12,6 +12,7 @@ import type { FileDropResult } from '$hooks/system/useFileDrop';
 import type { UpdateError, UpdateInfo } from '$hooks/system/useUpdateChecker';
 import { getTasksByCalendar } from '$lib/store/tasks';
 import type { Account } from '$types/account';
+import type { ChangelogData } from '$types/changelog';
 import type {
   MobileConfigCalDAVSettings,
   MobileConfigImportProfile,
@@ -49,11 +50,12 @@ interface AppModalsFileDrop {
 }
 
 interface AppModalsUpdates {
-  changelogData: { version: string; body: string } | null;
+  changelogData: ChangelogData | null;
   showUpdateModal: boolean;
   updateAvailable: UpdateInfo | null;
   isDownloading: boolean;
   downloadProgress: number;
+  isInstalling: boolean;
   updateError: UpdateError | null;
   closeChangelog: () => void;
   downloadAndInstall: () => void;
@@ -88,6 +90,7 @@ export const AppModals = ({
     showAccountModal,
     accountModalZIndex,
     editingAccountId,
+    reauthorizingAccountId,
     showCreateCalendar,
     createCalendarAccountId,
     settingsInitialTab,
@@ -120,6 +123,7 @@ export const AppModals = ({
     updateAvailable,
     isDownloading,
     downloadProgress,
+    isInstalling,
     updateError,
     closeChangelog,
     downloadAndInstall,
@@ -152,6 +156,10 @@ export const AppModals = ({
       {showSettings && (
         <SettingsModal
           onClose={closeSettings}
+          onInstallUpdate={() => {
+            setShowUpdateModal(true);
+            downloadAndInstall();
+          }}
           onAddAccount={() => openAccountAboveModal()}
           onEditAccount={openAccountAboveModal}
           onRunOnboarding={onRunOnboarding}
@@ -178,6 +186,7 @@ export const AppModals = ({
       {showAccountModal && (
         <AccountModal
           account={editingAccount}
+          reauthorize={reauthorizingAccountId === editingAccount?.id}
           preloadedConfig={preloadedConfig ?? undefined}
           zIndex={accountModalZIndex}
           onBackToConfigProfileChooser={
@@ -240,7 +249,8 @@ export const AppModals = ({
       {changelogData && (
         <ChangelogModal
           version={changelogData.version}
-          changelog={changelogData.body}
+          html={changelogData.html}
+          date={changelogData.date}
           onClose={closeChangelog}
         />
       )}
@@ -256,7 +266,9 @@ export const AppModals = ({
           onClose={() => setShowUpdateModal(false)}
           isDownloading={isDownloading}
           downloadProgress={downloadProgress}
+          isInstalling={isInstalling}
           error={updateError}
+          zIndex={showSettings ? 'z-70' : 'z-60'}
         />
       )}
     </>

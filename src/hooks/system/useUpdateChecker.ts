@@ -5,7 +5,8 @@ import { check } from '@tauri-apps/plugin-updater';
 import { useCallback, useEffect, useState } from 'react';
 import { settingsStore } from '$context/settingsContext';
 import { loggers } from '$lib/logger';
-import { toastManager } from '$lib/toastManager';
+import { flushLocalState } from '$lib/shutdown';
+import { toastManager } from '$lib/toast-manager';
 import { fetchReleaseNotes } from '$utils/meta';
 import { getInstallType, getPackageManagerName, shouldDisableUpdates } from '$utils/platform';
 
@@ -33,6 +34,7 @@ interface UseUpdateCheckerResult {
   dismissUpdate: () => void;
   isDownloading: boolean;
   downloadProgress: number;
+  isInstalling: boolean;
 }
 
 const UPDATE_AVAILABLE_QUERY_KEY = ['system', 'updater', 'available'] as const;
@@ -48,6 +50,14 @@ type CheckForUpdatesArgs = {
 let activeUpdateCheckTrigger: string | null = null;
 let isCheckInProgress = false;
 let startupUpdateCheckScheduled = false;
+
+const triggerLabels: Record<string, string> = {
+  'startup-auto': 'automatic startup check',
+  'menu-manual': 'check from the menu',
+  'settings-manual': 'check from settings',
+};
+
+const triggerLabel = (trigger: string) => triggerLabels[trigger] ?? trigger;
 
 const extractErrorMessage = (err: unknown) => {
   if (err instanceof Error) {
@@ -148,6 +158,7 @@ export const useUpdateChecker = (): UseUpdateCheckerResult => {
 
   const [error, setError] = useState<UpdateError | null>(null);
   const [downloadProgress, setDownloadProgress] = useState(0);
+  const [isInstalling, setIsInstalling] = useState(false);
 
   const checkForUpdatesMutation = useMutation<void, unknown, CheckForUpdatesArgs>({
     mutationKey: CHECK_UPDATES_MUTATION_KEY,
@@ -156,9 +167,7 @@ export const useUpdateChecker = (): UseUpdateCheckerResult => {
 
       const disableUpdates = await shouldDisableUpdates();
       if (disableUpdates) {
-        log.info('Update check skipped for managed installation', {
-          trigger,
-        });
+        log.info(`Update check skipped for managed installation (${triggerLabel(trigger)})`);
         queryClient.setQueryData(UPDATE_AVAILABLE_QUERY_KEY, null);
         if (isMenuCheck) {
           const installType = await getInstallType();
@@ -174,9 +183,7 @@ export const useUpdateChecker = (): UseUpdateCheckerResult => {
       }
 
       const currentVersion = await getVersion();
-      log.info(`Starting update check... (Current version: ${currentVersion})`, {
-        trigger,
-      });
+      log.info(`Starting ${triggerLabel(trigger)} (current version ${currentVersion})`);
 
       const update = await check();
       if (update) {
@@ -241,6 +248,8 @@ export const useUpdateChecker = (): UseUpdateCheckerResult => {
 
       let downloaded = 0;
       let contentLength = 0;
+      let lastProgressAt = 0;
+      let downloadFinishedAt = 0;
 
       await update.downloadAndInstall((event) => {
         switch (event.event) {
@@ -250,18 +259,35 @@ export const useUpdateChecker = (): UseUpdateCheckerResult => {
             break;
           case 'Progress': {
             downloaded += event.data.chunkLength;
-            const progress = contentLength > 0 ? (downloaded / contentLength) * 100 : 0;
-            setDownloadProgress(progress);
+            if (contentLength <= 0) {
+              break;
+            }
+            const now = performance.now();
+            // chunks arrive far faster than frames can render
+            if (now - lastProgressAt < 100) {
+              break;
+            }
+            lastProgressAt = now;
+            setDownloadProgress(Math.min(100, (downloaded / contentLength) * 100));
             break;
           }
           case 'Finished':
             log.info('Download finished');
+            downloadFinishedAt = performance.now();
+            setIsInstalling(true);
             setDownloadProgress(100);
             break;
         }
       });
 
+      // covers the bar's full-range easing after the last byte; an install usually takes longer
+      const remainingDwell = 600 - (performance.now() - downloadFinishedAt);
+      if (remainingDwell > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remainingDwell));
+      }
+
       log.info('Update installed, relaunching...');
+      await flushLocalState();
       await relaunch();
     },
   });
@@ -272,10 +298,9 @@ export const useUpdateChecker = (): UseUpdateCheckerResult => {
   const checkForUpdates = useCallback(
     async (trigger = 'unknown', onUpdateFound?: () => void) => {
       if (isCheckInProgress) {
-        log.info('Update check skipped - already in progress', {
-          requestedBy: trigger,
-          activeBy: activeUpdateCheckTrigger,
-        });
+        log.info(
+          `Update check skipped - ${triggerLabel(activeUpdateCheckTrigger ?? 'unknown')} already in progress`,
+        );
         return;
       }
 
@@ -326,6 +351,7 @@ export const useUpdateChecker = (): UseUpdateCheckerResult => {
 
     setError(null);
     setDownloadProgress(0);
+    setIsInstalling(false);
 
     try {
       await downloadUpdateMutation.mutateAsync(updateAvailable);
@@ -387,5 +413,6 @@ export const useUpdateChecker = (): UseUpdateCheckerResult => {
     dismissUpdate,
     isDownloading,
     downloadProgress,
+    isInstalling,
   };
 };

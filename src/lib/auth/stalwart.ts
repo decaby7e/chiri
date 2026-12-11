@@ -20,7 +20,7 @@ import {
   type OAuthTokens,
   parseTokenResponse,
 } from '$lib/auth/oauth';
-import { registerDeepLinkHandler, unregisterDeepLinkHandler } from '$lib/deepLink';
+import { registerDeepLinkHandler, unregisterDeepLinkHandler } from '$lib/deep-link';
 import type { HttpResponse } from '$lib/http';
 import { loggers } from '$lib/logger';
 import type { ServerValidationResult } from '$types/account';
@@ -407,7 +407,7 @@ export const refreshStalwartToken = async (
   assertTokenResponseOk(res, 'Token refresh');
 
   const data = JSON.parse(res.body) as Record<string, unknown>;
-  return parseTokenResponse(data, refreshToken);
+  return parseTokenResponse(data, { fallbackRefreshToken: refreshToken });
 };
 
 const usernameFromTokenResponse = (data: Record<string, unknown>): string => {
@@ -435,15 +435,4 @@ const decodeJwtPayload = (token: string): string => {
   const rawPayload = parts[1];
   const padding = '='.repeat((4 - (rawPayload.length % 4)) % 4);
   return atob((rawPayload + padding).replace(/-/g, '+').replace(/_/g, '/'));
-};
-
-/**
- * extract the username (email) from a Stalwart CalDAV principal URL
- * Stalwart principal URLs look like:
- *   http://localhost:8082/dav/pal/unit-tests@example.test/
- */
-export const usernameFromPrincipalUrl = (principalUrl: string) => {
-  const segment = principalUrl.replace(/\/$/, '').split('/').pop() ?? '';
-  if (segment.includes('@')) return segment;
-  return segment;
 };

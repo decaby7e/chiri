@@ -1,21 +1,19 @@
 import type { AnimateLayoutChanges } from '@dnd-kit/sortable';
 import { defaultAnimateLayoutChanges, useSortable } from '@dnd-kit/sortable';
 import Check from 'lucide-react/icons/check';
+import ChevronDown from 'lucide-react/icons/chevron-down';
 import ChevronRight from 'lucide-react/icons/chevron-right';
+import Minus from 'lucide-react/icons/minus';
 import X from 'lucide-react/icons/x';
-import {
-  type CSSProperties,
-  type Dispatch,
-  type KeyboardEvent,
-  type MouseEvent,
-  type SetStateAction,
-  useRef,
-  useState,
-} from 'react';
+import { type CSSProperties, type KeyboardEvent, type MouseEvent, useRef, useState } from 'react';
 import { useSettingsStore } from '$context/settingsContext';
 import { useChildTasks } from '$hooks/queries/useTasks';
 import { usePrefersReducedMotion } from '$hooks/ui/usePrefersReducedMotion';
-import { buildStatusUpdates } from '$lib/task/status';
+import {
+  buildStatusUpdates,
+  getCompletionToggleLabel,
+  getTaskStatusAfterCompletionToggle,
+} from '$lib/task/status';
 import type { Task } from '$types/task/model';
 import { getSortableItemDisabled, getSortableItemId } from '$utils/sortable';
 
@@ -44,16 +42,19 @@ const getStatusButtonClassName = (
   useAccentColorForCheckboxes: boolean,
   readOnly: boolean,
 ) => {
-  const statusClass =
-    task.status === 'completed'
-      ? useAccentColorForCheckboxes
-        ? 'bg-primary-500 border-primary-500'
-        : 'bg-status-completed border-status-completed'
-      : task.status === 'cancelled'
-        ? 'bg-status-cancelled border-status-cancelled'
-        : `border-surface-400 dark:border-surface-600 ${readOnly ? '' : 'hover:border-primary-ink dark:hover:border-primary-500'}`;
+  let statusClass = `border-surface-400 dark:border-surface-600 ${readOnly ? '' : 'hover:border-primary-ink dark:hover:border-primary-500'}`;
 
-  return `w-4 h-4 rounded border-[1.5px] flex items-center justify-center shrink-0 transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-offset-1 ${statusClass} ${
+  if (task.status === 'completed') {
+    statusClass = useAccentColorForCheckboxes
+      ? 'bg-primary-500 border-primary-500'
+      : 'bg-status-completed border-status-completed';
+  } else if (task.status === 'cancelled') {
+    statusClass = 'bg-status-cancelled border-status-cancelled';
+  } else if (task.status === 'in-process') {
+    statusClass = 'bg-status-in-process border-status-in-process';
+  }
+
+  return `w-4 h-4 rounded border-[1.5px] flex items-center justify-center shrink-0 transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-offset-1 dark:focus-visible:ring-offset-surface-900 ${statusClass} ${
     readOnly ? 'cursor-not-allowed' : 'cursor-pointer'
   }`;
 };
@@ -78,8 +79,7 @@ interface TaskEditorSubtaskItemProps {
   depth: number;
   checkmarkColor: string;
   useAccentColorForCheckboxes: boolean;
-  expandedSubtasks: Set<string>;
-  setExpandedSubtasks: Dispatch<SetStateAction<Set<string>>>;
+  onToggleCollapsed: (taskId: string) => void;
   updateTask: (id: string, updates: Partial<Task>) => void;
   moveTaskToRecentlyDeleted: (id: string) => Promise<boolean>;
   isDragEnabled: boolean;
@@ -92,8 +92,7 @@ export const TaskEditorSubtaskItem = ({
   depth,
   checkmarkColor,
   useAccentColorForCheckboxes,
-  expandedSubtasks,
-  setExpandedSubtasks,
+  onToggleCollapsed,
   updateTask,
   moveTaskToRecentlyDeleted,
   isDragEnabled,
@@ -103,14 +102,14 @@ export const TaskEditorSubtaskItem = ({
   const childTaskFilter = task.deletedAt ? 'deleted' : 'active';
   const { data: children = [] } = useChildTasks(task.uid, childTaskFilter);
   const hasChildren = children.length > 0;
-  const isExpanded = expandedSubtasks.has(task.id);
+  const isExpanded = !task.isCollapsed;
 
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(task.title);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const prefersReducedMotion = usePrefersReducedMotion();
-  const { syncStatusProgress } = useSettingsStore();
+  const { syncStatusProgress, completeInProcessTasks } = useSettingsStore();
 
   const sortableId = getSortableItemId(task.id, isOverlay);
   const sortableDisabled = getSortableItemDisabled(isDragEnabled, isOverlay);
@@ -132,14 +131,7 @@ export const TaskEditorSubtaskItem = ({
     pointerEvents: isDragging ? 'none' : undefined,
   };
 
-  const toggleExpanded = () => {
-    setExpandedSubtasks((prev) => {
-      const next = new Set(prev);
-      if (next.has(task.id)) next.delete(task.id);
-      else next.add(task.id);
-      return next;
-    });
-  };
+  const handleToggleExpanded = () => onToggleCollapsed(task.id);
 
   const handleStartEdit = () => {
     if (readOnly) return;
@@ -205,13 +197,15 @@ export const TaskEditorSubtaskItem = ({
         {hasChildren ? (
           <button
             type="button"
-            onClick={toggleExpanded}
+            onClick={handleToggleExpanded}
             className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-surface-500 outline-hidden transition-colors hover:bg-surface-200 hover:text-surface-600 focus-visible:ring-2 focus-visible:ring-primary-ink dark:text-surface-400 dark:hover:bg-surface-700 dark:hover:text-surface-300"
             aria-label={isExpanded ? 'Collapse subtasks' : 'Expand subtasks'}
           >
-            <ChevronRight
-              className={`h-3 w-3 motion-safe:transition-transform motion-safe:duration-150 ${isExpanded ? 'rotate-90' : ''}`}
-            />
+            {isExpanded ? (
+              <ChevronDown className="h-3 w-3" />
+            ) : (
+              <ChevronRight className="h-3 w-3" />
+            )}
           </button>
         ) : depth > 0 ? (
           <div className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -220,9 +214,13 @@ export const TaskEditorSubtaskItem = ({
         <button
           type="button"
           disabled={readOnly}
+          aria-label={readOnly ? 'Subtask status' : getCompletionToggleLabel(task.status)}
           onClick={() => {
             if (readOnly) return;
-            const newStatus = task.status === 'needs-action' ? 'completed' : 'needs-action';
+            const newStatus = getTaskStatusAfterCompletionToggle(
+              task.status,
+              completeInProcessTasks,
+            );
             updateTask(
               task.id,
               buildStatusUpdates(newStatus, task, new Date(), syncStatusProgress),
@@ -236,6 +234,12 @@ export const TaskEditorSubtaskItem = ({
               style={useAccentColorForCheckboxes ? { color: checkmarkColor } : undefined}
               strokeWidth={3}
             />
+          )}
+          {task.status === 'cancelled' && (
+            <X className="h-2.5 w-2.5 text-primary-contrast" strokeWidth={3} />
+          )}
+          {task.status === 'in-process' && (
+            <Minus className="h-2.5 w-2.5 dark:text-primary-contrast" strokeWidth={3} />
           )}
         </button>
 

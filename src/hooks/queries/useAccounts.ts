@@ -4,7 +4,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { queryKeys } from '$lib/queryClient';
+import { queryKeys } from '$lib/query-client';
 import { dataStore } from '$lib/store';
 import { createAccount, deleteAccount, getAllAccounts, updateAccount } from '$lib/store/accounts';
 import { addCalendar } from '$lib/store/calendars';
@@ -21,9 +21,10 @@ export const useAccounts = () => {
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    return dataStore.subscribe(() => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all });
-    });
+    return dataStore.subscribe(
+      () => queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all }),
+      (data) => data.accounts,
+    );
   }, [queryClient]);
 
   return useQuery({
@@ -74,10 +75,7 @@ export const useDeleteAccount = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (id: string) => {
-      deleteAccount(id);
-      return Promise.resolve();
-    },
+    mutationFn: (id: string) => deleteAccount(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all });
       queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });

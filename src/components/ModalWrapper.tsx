@@ -1,8 +1,8 @@
-import X from 'lucide-react/icons/x';
-import type { CSSProperties, DragEventHandler, ReactNode } from 'react';
-import { useRef } from 'react';
+import type { CSSProperties, DragEventHandler, ReactNode, Ref } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ModalBackdrop } from '$components/ModalBackdrop';
+import { ModalHeader } from '$components/ModalHeader';
 import { MODAL_SIZE_CLASSES } from '$constants';
 import type { DismissableLayerType } from '$context/dismissableLayerContext';
 import { useModalState } from '$context/modalStateContext';
@@ -26,6 +26,8 @@ interface ModalWrapperProps {
   description?: ReactNode;
   /** optional content rendered before the title, e.g. a back button */
   headerLeft?: ReactNode;
+  /** optional content rendered before the close button, e.g. a header action */
+  headerRight?: ReactNode;
   children: ReactNode;
   /** footer content - rendered in a flex container with gap-3. use footerLeft for split layouts */
   footer?: ReactNode;
@@ -36,6 +38,8 @@ interface ModalWrapperProps {
   zIndex?: 'z-50' | 'z-60' | 'z-70';
   contentPadding?: boolean;
   contentOverflow?: 'hidden' | 'auto';
+  /** ref for the scrolling content element, e.g. to save and restore its scroll position */
+  contentRef?: Ref<HTMLDivElement>;
   initialFocus?: 'first-focusable' | 'dialog';
   handleEscapeKey?: boolean;
   onEscape?: () => void;
@@ -59,6 +63,7 @@ export const ModalWrapper = ({
   title,
   description,
   headerLeft,
+  headerRight,
   children,
   footer,
   footerLeft,
@@ -67,6 +72,7 @@ export const ModalWrapper = ({
   zIndex = 'z-60',
   contentPadding = true,
   contentOverflow = contentPadding ? 'auto' : 'hidden',
+  contentRef,
   initialFocus = 'first-focusable',
   handleEscapeKey = true,
   onEscape,
@@ -77,19 +83,34 @@ export const ModalWrapper = ({
   dialogAnimationDelayMs = 0,
   className,
 }: ModalWrapperProps) => {
-  const { isAnyModalOpen } = useModalState();
+  const { isAnyModalOpen, registerBackdropLayer, fadeOutBackdrop } = useModalState();
   const previousIsOpenRef = useRef(false);
   const animateBackdropRef = useRef(false);
+  const pendingNestedBackdropRef = useRef(false);
+  const [isNestedModalOpen, setIsNestedModalOpen] = useState(false);
 
-  // keep the backdrop opaque when replacing one modal with another. the old
-  // modal is removed before the new portal can finish its fade-in animation,
-  // which briefly exposes the app behind it
+  // keep the backdrop opaque when replacing one modal with another
   if (isOpen && !previousIsOpenRef.current) {
     previousIsOpenRef.current = true;
     animateBackdropRef.current = animateBackdrop && !isAnyModalOpen;
+    pendingNestedBackdropRef.current = animateBackdrop && isAnyModalOpen;
   } else if (!isOpen) {
     previousIsOpenRef.current = false;
   }
+
+  // backdrop layer here so we can have nice gradual background dim for nested modals too
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      pendingNestedBackdropRef.current = false;
+      setIsNestedModalOpen(false);
+      return;
+    }
+
+    if (!pendingNestedBackdropRef.current) return;
+
+    pendingNestedBackdropRef.current = false;
+    setIsNestedModalOpen(document.querySelectorAll('[data-modal-backdrop-layer]').length > 1);
+  }, [isOpen]);
 
   const focusTrapRef = useFocusTrap(
     isOpen,
@@ -100,6 +121,29 @@ export const ModalWrapper = ({
     resetStaleCursorOnLayerClose();
     onClose();
   };
+
+  const backdropDimRef = useRef<HTMLDivElement>(null);
+  const backdropFadeConfigRef = useRef({ animateBackdrop, zIndex, backdropClassName });
+  backdropFadeConfigRef.current = { animateBackdrop, zIndex, backdropClassName };
+
+  // the dim belongs to this layer, so it would leave with it: hand it over for one fade
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+
+    registerBackdropLayer();
+
+    return () => {
+      const config = backdropFadeConfigRef.current;
+      if (!config.animateBackdrop) return;
+
+      const dim = backdropDimRef.current;
+      fadeOutBackdrop({
+        zIndex: config.zIndex,
+        backdropClassName: config.backdropClassName,
+        startOpacity: dim ? window.getComputedStyle(dim).opacity || undefined : undefined,
+      });
+    };
+  }, [isOpen, registerBackdropLayer, fadeOutBackdrop]);
 
   // WebKit can keep showing the cursor from the element that opened the modal
   // until the mouse moves, even when the modal now sits under the pointer
@@ -136,9 +180,10 @@ export const ModalWrapper = ({
     <ModalBackdrop
       className="cursor-default p-4"
       backdropClassName={backdropClassName}
+      dimRef={backdropDimRef}
       zIndex={zIndex}
-      animate={animateBackdropRef.current}
-      animateFromDimmed={animateBackdrop && !animateBackdropRef.current}
+      animate={animateBackdropRef.current || isNestedModalOpen}
+      animateFromDimmed={animateBackdrop && !animateBackdropRef.current && !isNestedModalOpen}
       {...backdropProps}
     >
       <div
@@ -150,37 +195,19 @@ export const ModalWrapper = ({
         style={dialogAnimationStyle}
       >
         {title && (
-          <div
-            className={`flex shrink-0 justify-between rounded-t-xl border-surface-300 border-b bg-white p-4 dark:border-surface-700 dark:bg-surface-800 ${description ? 'items-start' : 'items-center'}`}
-          >
-            <div className="flex min-w-0 items-center gap-3">
-              {headerLeft}
-              <div className="min-w-0">
-                <h2 className="font-semibold text-lg text-surface-900 dark:text-surface-100">
-                  {title}
-                </h2>
-                {description && (
-                  <p className="mt-1 text-sm text-surface-600 dark:text-surface-400">
-                    {description}
-                  </p>
-                )}
-              </div>
-            </div>
-            {!preventClose && (
-              <button
-                type="button"
-                onClick={handleClose}
-                className="shrink-0 rounded-lg p-2 text-surface-500 outline-hidden transition-colors hover:bg-surface-100 hover:text-surface-700 focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-inset dark:hover:bg-surface-700 dark:hover:text-surface-300"
-                aria-label="Close"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            )}
-          </div>
+          <ModalHeader
+            title={title}
+            description={description}
+            headerLeft={headerLeft}
+            headerRight={headerRight}
+            preventClose={preventClose}
+            onClose={handleClose}
+          />
         )}
 
         <div
-          className={`${contentPadding ? 'space-y-4 p-4' : ''} ${contentOverflow === 'auto' ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden'} min-h-0 flex-auto ${!title ? 'rounded-t-xl' : ''}`}
+          ref={contentRef}
+          className={`${contentPadding ? 'space-y-4 p-4' : ''} ${contentOverflow === 'auto' ? 'overflow-y-auto overflow-x-hidden overscroll-contain' : 'overflow-hidden'} min-h-0 flex-auto ${!title ? 'rounded-t-xl' : ''}`}
         >
           {children}
         </div>

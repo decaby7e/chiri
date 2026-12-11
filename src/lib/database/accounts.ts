@@ -1,9 +1,9 @@
 import type DatabasePlugin from '@tauri-apps/plugin-sql';
+import type { OAuthTokens } from '$lib/auth/oauth';
 import { rowToAccount, rowToCalendar } from '$lib/database/converters';
 import type { AccountRow, CalDAVConfigRow, CalendarRow } from '$lib/database/types';
 import { getUIState } from '$lib/database/ui';
 import type { Account } from '$types/account';
-import { generateUUID } from '$utils/misc';
 
 export const getAllAccounts = async (conn: DatabasePlugin) => {
   const accountRows = await conn.select<AccountRow[]>(
@@ -32,7 +32,7 @@ export const createAccount = async (conn: DatabasePlugin, accountData: Partial<A
   const maxOrder = maxOrderRow[0]?.max_order ?? 0;
 
   const account: Account = {
-    id: accountData.id ?? generateUUID(),
+    id: accountData.id ?? crypto.randomUUID(),
     name: accountData.name ?? 'New Account',
     icon: accountData.icon,
     emoji: accountData.emoji,
@@ -131,6 +131,56 @@ export const updateAccount = async (
   }
 
   return updated;
+};
+
+export const updateOAuthTokens = async (
+  conn: DatabasePlugin,
+  accountId: string,
+  consumedRefreshToken: string,
+  tokens: OAuthTokens,
+) => {
+  const result = await conn.execute(
+    `UPDATE caldav_configs
+     SET password = $1, refresh_token = $2, token_expiry = $3
+     WHERE account_id = $4 AND (refresh_token = $5 OR refresh_token = $2)`,
+    [tokens.accessToken, tokens.refreshToken, tokens.tokenExpiry, accountId, consumedRefreshToken],
+  );
+
+  if (result.rowsAffected !== 1) {
+    throw new Error(`OAuth tokens changed before they could be saved for account ${accountId}.`);
+  }
+};
+
+export const clearOAuthAuthorization = async (
+  conn: DatabasePlugin,
+  accountId: string,
+  expectedRefreshToken: string,
+) => {
+  const result = await conn.execute(
+    `UPDATE caldav_configs
+     SET password = '', refresh_token = NULL, token_expiry = NULL
+     WHERE account_id = $1 AND auth_type = 'oauth' AND refresh_token = $2`,
+    [accountId, expectedRefreshToken],
+  );
+
+  return result.rowsAffected === 1;
+};
+
+export const replaceOAuthAuthorization = async (
+  conn: DatabasePlugin,
+  accountId: string,
+  tokens: OAuthTokens,
+) => {
+  const result = await conn.execute(
+    `UPDATE caldav_configs
+     SET password = $1, refresh_token = $2, token_expiry = $3
+     WHERE account_id = $4 AND auth_type = 'oauth'`,
+    [tokens.accessToken, tokens.refreshToken, tokens.tokenExpiry, accountId],
+  );
+
+  if (result.rowsAffected !== 1) {
+    throw new Error(`OAuth authorization could not be replaced for account ${accountId}.`);
+  }
 };
 
 export const deleteAccount = async (conn: DatabasePlugin, id: string) => {

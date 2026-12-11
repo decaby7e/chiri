@@ -1,20 +1,38 @@
 use log::debug;
 #[cfg(not(target_os = "linux"))]
 use log::error;
+#[cfg(windows)]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 #[cfg(not(target_os = "linux"))]
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
-    tray::{TrayIconBuilder, TrayIconEvent, TrayIconId},
+    tray::{TrayIconBuilder, TrayIconId},
     Emitter, Manager,
 };
 
 #[cfg(target_os = "linux")]
 use ksni::TrayMethods;
 
-use super::{icon, AppRuntime, TrayState};
+#[cfg(not(target_os = "linux"))]
+use super::sync_label;
+use super::{icon, AppRuntime, TrayState, LAST_SYNC_NEVER};
+#[cfg(not(target_os = "linux"))]
+use crate::app::events::request_frontend_quit;
 
 #[cfg(target_os = "macos")]
 use crate::macos::quit::is_keyboard_shortcut;
+
+#[cfg(not(target_os = "linux"))]
+fn show_main_window(app: &tauri::AppHandle<AppRuntime>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+
+        #[cfg(target_os = "macos")]
+        crate::window::show_dock_icon(app);
+    }
+}
 
 #[cfg(not(target_os = "linux"))]
 pub(in crate::tray) fn initialize(
@@ -41,21 +59,30 @@ pub(in crate::tray) fn initialize(
         return Ok(());
     }
 
-    let show_item = MenuItem::with_id(&app_handle, "show", "Show Window", true, None::<&str>)
+    let show_item = MenuItem::with_id(&app_handle, "show", "Open Chiri", true, None::<&str>)
         .map_err(|e| e.to_string())?;
-
-    let separator_item1 = PredefinedMenuItem::separator(&app_handle).map_err(|e| e.to_string())?;
+    let settings_item =
+        MenuItem::with_id(&app_handle, "tray-settings", "Settings", true, None::<&str>)
+            .map_err(|e| e.to_string())?;
 
     let last_sync_item = MenuItem::with_id(
         &app_handle,
         "last_sync",
-        "Last sync: Never",
+        state
+            .last_sync_text()
+            .unwrap_or_else(|_| LAST_SYNC_NEVER.into()),
         false,
         None::<&str>,
     )
     .map_err(|e| e.to_string())?;
-    let sync_item = MenuItem::with_id(&app_handle, "sync", "Sync Now", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
+    let sync_item = MenuItem::with_id(
+        &app_handle,
+        "sync",
+        sync_label(state.has_caldav_account().unwrap_or(true)),
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
 
     let item_clone = last_sync_item.clone();
     state.set_menu_updater(Box::new(move |text: String| {
@@ -63,18 +90,18 @@ pub(in crate::tray) fn initialize(
     }))?;
     state.set_sync_item(sync_item.clone())?;
 
-    let separator_item2 = PredefinedMenuItem::separator(&app_handle).map_err(|e| e.to_string())?;
+    let separator_item = PredefinedMenuItem::separator(&app_handle).map_err(|e| e.to_string())?;
     let quit_item = MenuItem::with_id(&app_handle, "tray-quit", "Quit", true, None::<&str>)
         .map_err(|e| e.to_string())?;
 
     let menu = Menu::with_items(
         &app_handle,
         &[
-            &show_item,
-            &separator_item1,
             &last_sync_item,
             &sync_item,
-            &separator_item2,
+            &separator_item,
+            &show_item,
+            &settings_item,
             &quit_item,
         ],
     )
@@ -94,20 +121,35 @@ pub(in crate::tray) fn initialize(
     #[cfg(target_os = "macos")]
     let tray_builder = tray_builder.icon_as_template(true);
 
+    #[cfg(windows)]
+    let tray_builder = tray_builder.show_menu_on_left_click(false);
+
+    let tray_app_handle = app_handle.clone();
     let _tray = tray_builder
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => {
+                show_main_window(app);
+            }
+            "tray-settings" => {
+                show_main_window(app);
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-
-                    #[cfg(target_os = "macos")]
-                    crate::window::show_dock_icon(app);
+                    let _ = window.emit("tray-settings", ());
                 }
             }
             "sync" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.emit("tray-sync", ());
+                if app
+                    .state::<TrayState>()
+                    .has_caldav_account()
+                    .unwrap_or(true)
+                {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.emit("tray-sync", ());
+                    }
+                } else {
+                    show_main_window(app);
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.emit("tray-add-account", ());
+                    }
                 }
             }
             "quit" => {
@@ -116,23 +158,36 @@ pub(in crate::tray) fn initialize(
                     if is_keyboard_shortcut() {
                         app.exit(0);
                     } else {
-                        std::process::exit(0);
+                        request_frontend_quit(app);
                     }
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
-                    app.exit(0);
+                    request_frontend_quit(app);
                 }
             }
             "tray-quit" => {
-                std::process::exit(0);
+                request_frontend_quit(app);
             }
             _ => {}
         })
-        .on_tray_icon_event(|_tray, event| {
-            if let TrayIconEvent::Click { .. } = event {
-                // menu display is platform-handled
+        .on_tray_icon_event(move |_tray, event| {
+            #[cfg(windows)]
+            match event {
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+                | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                } => show_main_window(&tray_app_handle),
+                _ => {}
             }
+
+            #[cfg(not(windows))]
+            let _ = (event, &tray_app_handle);
         })
         .build(&app_handle)
         .map_err(|e| {
@@ -167,7 +222,14 @@ pub(in crate::tray) async fn initialize(
         icon_label, theme
     );
 
-    let tray = super::linux::LinuxTray::new(app_handle, tray_icon);
+    let tray = super::linux::LinuxTray::new(
+        app_handle,
+        tray_icon,
+        state.has_caldav_account().unwrap_or(true),
+        state
+            .last_sync_text()
+            .unwrap_or_else(|_| LAST_SYNC_NEVER.into()),
+    );
     let handle = tray
         .assume_sni_available(true)
         .spawn()

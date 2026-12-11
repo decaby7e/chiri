@@ -17,7 +17,7 @@ import {
   removeTaskFromServer,
   syncCalendarTasks,
 } from '$lib/store/sync';
-import { toastManager } from '$lib/toastManager';
+import { toastManager } from '$lib/toast-manager';
 import type { Task } from '$types/task/model';
 
 const log = loggers.sync;
@@ -32,8 +32,6 @@ export type SyncTrigger =
 
 let syncOwnerInstanceId: string | null = null;
 let syncRunInProgress = false;
-let hasLoggedSyncOwnerClaim = false;
-let hasLoggedSyncOwnerRelease = false;
 let syncRunCounter = 0;
 let syncHookInstanceCounter = 0;
 let activeSyncRun: { id: number; source: string } | null = null;
@@ -86,10 +84,6 @@ export const useSyncQuery = () => {
   const ensureSyncOwner = useCallback(() => {
     if (!syncOwnerInstanceId) {
       syncOwnerInstanceId = instanceIdRef.current;
-      if (!hasLoggedSyncOwnerClaim) {
-        log.debug('Sync effect owner claimed', { owner: syncOwnerInstanceId });
-        hasLoggedSyncOwnerClaim = true;
-      }
     }
 
     return syncOwnerInstanceId === instanceIdRef.current;
@@ -99,16 +93,20 @@ export const useSyncQuery = () => {
   const { isOffline, isOfflineRef, isReconnecting } = useOffline({
     onOnline: () => {
       log.info('Back online');
-      const { syncOnReconnect } = settingsStore.getState();
-      if (syncOnReconnect && syncAllRef.current) {
-        log.info('Auto-sync on reconnect enabled, triggering sync');
-        pendingSyncRef.current = true;
-        syncAllRef.current({
-          source: 'auto-reconnect',
-          reason: 'network became online and syncOnReconnect is enabled',
-          where: 'useOffline.onOnline',
-        });
-      }
+
+      const triggerSync = syncAllRef.current;
+      if (!triggerSync || !settingsStore.getState().syncOnReconnect) return;
+
+      // a local-only install has nothing to sync
+      if (!getAllAccounts().some((a) => a.caldav)) return;
+
+      log.info('Auto-sync on reconnect enabled, triggering sync');
+      pendingSyncRef.current = true;
+      triggerSync({
+        source: 'auto-reconnect',
+        reason: 'network became online and syncOnReconnect is enabled',
+        where: 'useOffline.onOnline',
+      });
     },
     onOffline: () => {
       log.info('Going offline');
@@ -118,7 +116,7 @@ export const useSyncQuery = () => {
   const syncCalendar = useCallback(
     (calendarId: string, trigger?: SyncTrigger) => {
       const syncTrigger = normalizeSyncTrigger(trigger);
-      log.info('Starting calendar sync...', { calendarId, trigger: syncTrigger });
+      log.info('Starting calendar sync...', { calendarId, source: syncTrigger.source });
       return syncCalendarTasks(calendarId, queryClient, setSyncingCalendarId);
     },
     [queryClient, setSyncingCalendarId],
@@ -130,7 +128,7 @@ export const useSyncQuery = () => {
 
       if (connectionStore.isAnyTesting()) {
         log.info('Sync request deferred - a connection test is in progress', {
-          requestedBy: syncTrigger,
+          requestedBy: syncTrigger.source,
         });
         pendingSyncRef.current = true;
         return;
@@ -139,7 +137,7 @@ export const useSyncQuery = () => {
       // skip if already syncing (shared across all hook instances)
       if (syncRunInProgress) {
         log.info('Sync request skipped - another sync is already running', {
-          requestedBy: syncTrigger,
+          requestedBy: syncTrigger.source,
           activeRun: activeSyncRun,
         });
         return;
@@ -147,13 +145,15 @@ export const useSyncQuery = () => {
 
       // skip if offline (use ref for immediate read, not state which may be stale)
       if (isOfflineRef.current) {
-        log.info('Skipping sync - offline', { requestedBy: syncTrigger });
+        log.info('Skipping sync - offline', { requestedBy: syncTrigger.source });
         setLastSyncError('You are offline. Changes will sync when you reconnect.');
         return;
       }
 
       if (!getAllAccounts().some((a) => a.caldav)) {
-        log.info('Skipping sync - no CalDAV accounts configured', { requestedBy: syncTrigger });
+        log.info('Skipping sync - no CalDAV accounts configured', {
+          requestedBy: syncTrigger.source,
+        });
         return;
       }
 
@@ -161,7 +161,7 @@ export const useSyncQuery = () => {
       pendingSyncRef.current = false;
       syncRunInProgress = true;
       activeSyncRun = { id: runId, source: syncTrigger.source };
-      log.info('Starting sync...', { runId, trigger: syncTrigger });
+      log.info('Starting sync...', { runId, source: syncTrigger.source });
       setIsSyncing(true);
       setLastSyncError(null);
 
@@ -290,10 +290,6 @@ export const useSyncQuery = () => {
     return () => {
       if (syncOwnerInstanceId === instanceIdRef.current) {
         syncOwnerInstanceId = null;
-        if (!hasLoggedSyncOwnerRelease) {
-          log.debug('Sync effect owner released', { owner: instanceIdRef.current });
-          hasLoggedSyncOwnerRelease = true;
-        }
       }
     };
   }, []);

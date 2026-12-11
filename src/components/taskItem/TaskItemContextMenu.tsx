@@ -1,4 +1,3 @@
-import Ban from 'lucide-react/icons/ban';
 import Check from 'lucide-react/icons/check';
 import CheckCircle2 from 'lucide-react/icons/check-circle-2';
 import ChevronRight from 'lucide-react/icons/chevron-right';
@@ -11,6 +10,7 @@ import Share2 from 'lucide-react/icons/share-2';
 import Tag from 'lucide-react/icons/tag';
 import Timer from 'lucide-react/icons/timer';
 import Trash2 from 'lucide-react/icons/trash-2';
+import X from 'lucide-react/icons/x';
 import { type MouseEvent, useEffect, useRef, useState } from 'react';
 import { FloatingLayerFrame } from '$components/FloatingLayerFrame';
 import { BatchTaskTagsModal } from '$components/modals/BatchTaskTagsModal';
@@ -47,7 +47,6 @@ export const TaskItemContextMenu = ({
   contextMenu,
   onClose,
   setContextMenu,
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Single and multi-task menus intentionally share the same action surface.
 }: TaskItemContextMenuProps) => {
   const { data: tasks = [] } = useTasks();
   const { selectedTaskIds, clearSelection } = useTaskSelection();
@@ -189,7 +188,7 @@ export const TaskItemContextMenu = ({
     { value: 'needs-action' as const, label: 'Needs Action', Icon: RotateCcw },
     { value: 'in-process' as const, label: 'In Process', Icon: Timer },
     { value: 'completed' as const, label: 'Completed', Icon: CheckCircle2 },
-    { value: 'cancelled' as const, label: 'Cancelled', Icon: Ban },
+    { value: 'cancelled' as const, label: 'Cancelled', Icon: X },
   ];
 
   const handleStatusMouseEnter = (e: MouseEvent<HTMLButtonElement>) => {
@@ -242,7 +241,7 @@ export const TaskItemContextMenu = ({
                 className={`${menuItemClass} rounded-t-md`}
               >
                 <RotateCcw className="h-4 w-4" />
-                {isMultiTaskContext ? 'Restore selected tasks' : 'Restore'}
+                {isMultiTaskContext ? 'Restore tasks' : 'Restore'}
               </button>
 
               <div className="border-surface-300 border-t dark:border-surface-700" />
@@ -252,7 +251,7 @@ export const TaskItemContextMenu = ({
                 className="flex w-full items-center gap-2 rounded-b-md px-3 py-2 text-semantic-error text-sm outline-hidden hover:bg-semantic-error/15 focus-visible:ring-2 focus-visible:ring-semantic-error focus-visible:ring-inset"
               >
                 <Trash2 className="h-4 w-4" />
-                {isMultiTaskContext ? 'Delete selected tasks permanently' : 'Delete permanently'}
+                {isMultiTaskContext ? 'Delete tasks permanently' : 'Delete permanently'}
               </button>
             </>
           ) : (
@@ -363,7 +362,7 @@ export const TaskItemContextMenu = ({
                 className="flex w-full items-center gap-2 rounded-b-md px-3 py-2 text-semantic-error text-sm outline-hidden hover:bg-semantic-error/15 focus-visible:ring-2 focus-visible:ring-semantic-error focus-visible:ring-inset"
               >
                 <Trash2 className="h-4 w-4" />
-                {isMultiTaskContext ? 'Delete selected tasks' : 'Delete'}
+                Delete
               </button>
             </>
           )}

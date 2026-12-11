@@ -1,14 +1,3 @@
-/**
- * Fastmail OAuth 2.0 + PKCE authentication
- *
- * flow:
- *  1. generate PKCE verifier + S256 challenge + random state
- *  2. open browser to Fastmail's auth endpoint
- *  3. Fastmail redirects to garden.chiri:/oauth/fastmail?code=...&state=...
- *  4. exchange code + verifier for access + refresh tokens
- *  5. derive username from CalDAV principal URL
- */
-
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
@@ -19,7 +8,7 @@ import {
   type OAuthTokens,
   parseTokenResponse,
 } from '$lib/auth/oauth';
-import { registerDeepLinkHandler, unregisterDeepLinkHandler } from '$lib/deepLink';
+import { registerDeepLinkHandler, unregisterDeepLinkHandler } from '$lib/deep-link';
 import type { HttpResponse } from '$lib/http';
 import { loggers } from '$lib/logger';
 
@@ -32,19 +21,15 @@ export const FASTMAIL_CALDAV_URL = 'https://caldav.fastmail.com';
 
 const AUTH_URL = 'https://api.fastmail.com/oauth/authorize';
 const TOKEN_URL = 'https://api.fastmail.com/oauth/refresh';
+const REVOKE_URL = 'https://api.fastmail.com/oauth/revoke';
 
 const OAUTH_PATH = '/oauth/fastmail';
 
-// public types
-export type FastmailTokens = OAuthTokens;
-
-// main oauth flow: returns a Promise that resolves when the callback fires
-
-export const startFastmailOAuth = (): { promise: Promise<FastmailTokens>; cancel: () => void } => {
+export const startFastmailOAuth = (): { promise: Promise<OAuthTokens>; cancel: () => void } => {
   const verifier = generateVerifier();
   const state = generateState();
 
-  const { promise, resolve, reject } = Promise.withResolvers<FastmailTokens>();
+  const { promise, resolve, reject } = Promise.withResolvers<OAuthTokens>();
   let cancelled = false;
 
   const cancel = () => {
@@ -119,7 +104,6 @@ export const startFastmailOAuth = (): { promise: Promise<FastmailTokens>; cancel
   return { promise, cancel };
 };
 
-// token exchange
 const exchangeCodeForTokens = async (code: string, verifier: string) => {
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
@@ -145,7 +129,7 @@ const exchangeCodeForTokens = async (code: string, verifier: string) => {
   return parseTokenResponse(data);
 };
 
-export const refreshFastmailToken = async (refreshToken: string): Promise<FastmailTokens> => {
+export const refreshFastmailToken = async (refreshToken: string): Promise<OAuthTokens> => {
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
     client_id: FASTMAIL_CLIENT_ID,
@@ -162,20 +146,56 @@ export const refreshFastmailToken = async (refreshToken: string): Promise<Fastma
 
   assertTokenResponseOk(res, 'Token refresh');
 
-  const data = JSON.parse(res.body) as Record<string, unknown>;
-  // some servers rotate the refresh token; fall back to the existing one if not
-  return parseTokenResponse(data, refreshToken);
+  const data = JSON.parse(res.body) as unknown;
+  return parseTokenResponse(data, { requireRotatedRefreshTokenFrom: refreshToken });
 };
 
-/**
- * extract the username (email) from a Fastmail CalDAV principal URL
- * Fastmail principal URLs look like:
- *   https://caldav.fastmail.com/dav/principals/user/user@fastmail.com/
- */
-export const usernameFromPrincipalUrl = (principalUrl: string) => {
-  const segment = principalUrl.replace(/\/$/, '').split('/').pop() ?? '';
-  // principal path segments use the email address; return it if it looks like one
-  if (segment.includes('@')) return segment;
-  // fall back to the raw segment (shouldn't happen with Fastmail)
-  return segment;
+export class FastmailRevocationError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Fastmail token revocation failed (${status}).`);
+    this.name = 'FastmailRevocationError';
+    this.status = status;
+  }
+}
+
+const revokeWithAccessToken = async (accessToken: string) => {
+  const res = await invoke<HttpResponse>('http_request', {
+    url: REVOKE_URL,
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: undefined,
+    acceptInvalidCerts: false,
+  });
+
+  if (res.status < 200 || res.status >= 300) {
+    throw new FastmailRevocationError(res.status);
+  }
+};
+
+export const revokeFastmailAuthorization = async ({
+  accessToken,
+  refreshToken,
+}: {
+  accessToken?: string;
+  refreshToken?: string;
+}) => {
+  if (!accessToken) {
+    if (!refreshToken) return;
+    const fresh = await refreshFastmailToken(refreshToken);
+    await revokeWithAccessToken(fresh.accessToken);
+    return;
+  }
+
+  try {
+    await revokeWithAccessToken(accessToken);
+  } catch (error) {
+    if (!(error instanceof FastmailRevocationError) || error.status !== 401 || !refreshToken) {
+      throw error;
+    }
+
+    const fresh = await refreshFastmailToken(refreshToken);
+    await revokeWithAccessToken(fresh.accessToken);
+  }
 };

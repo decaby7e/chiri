@@ -1,10 +1,13 @@
 import { connectionStore } from '$context/connectionContext';
-import { refreshFastmailToken } from '$lib/auth/fastmail';
-import { refreshStalwartToken } from '$lib/auth/stalwart';
+import {
+  OAuthReauthorizationRequiredError,
+  OAuthTokenPersistenceError,
+  refreshOAuthAccountToken,
+} from '$lib/auth/refresh';
 import { hasHttpUrlScheme, makeAbsoluteUrl, normalizeUrl } from '$lib/caldav/utils';
 import type { CalDAVCredentials, HttpRequestContext, HttpResponse } from '$lib/http';
-import { DetailedError, parseMultiStatus, propfind, tauriRequest } from '$lib/http';
-import { updateAccount } from '$lib/store/accounts';
+import { DetailedError, isUnauthorizedError, propfind, tauriRequest } from '$lib/http';
+import { parseMultiStatusXml } from '$lib/multistatus';
 import type { Account, ServerType } from '$types/account';
 
 interface ServerConfig {
@@ -89,7 +92,7 @@ const throwHttpError = (
   const detail = url
     ? buildHttpErrorDetail(status, context, url, headers, credentials)
     : shortMessage;
-  throw new DetailedError(shortMessage, detail);
+  throw new DetailedError(shortMessage, detail, status);
 };
 
 export const handleCommonHttpErrors = (
@@ -168,7 +171,7 @@ const discoverPrincipal = async (
   handleCommonHttpErrors(response, 'CalDAV service', davRootUrl, credentials);
   if (response.status !== 207) return null;
 
-  parseMultiStatus(response.body);
+  parseMultiStatusXml(response.body);
 
   const match = response.body.match(
     /<[^:>]*:?current-user-principal[^>]*>\s*<[^:>]*:?href[^>]*>([^<]+)<\/[^:>]*:?href>/i,
@@ -269,7 +272,7 @@ const discoverGenericUrls = async (
 
   // last resort: the multistatus href itself may be the DAV root
   if (!discoveredPrincipal && davRootBody) {
-    const results = parseMultiStatus(davRootBody);
+    const results = parseMultiStatusXml(davRootBody);
     if (results[0]?.href) {
       const davRoot = results[0].href.startsWith('http')
         ? results[0].href
@@ -440,11 +443,12 @@ export const connect = async (
           response.headers,
           credentials,
         ) || shortMessage,
+        401,
       );
     }
     if (response.status !== 207) throw new Error(`Failed to connect: HTTP ${response.status}`);
 
-    const results = parseMultiStatus(response.body);
+    const results = parseMultiStatusXml(response.body);
     const displayName = results[0]?.props.displayname ?? username;
 
     connectionStore.setConnection(accountId, {
@@ -497,6 +501,22 @@ export const isConnected = (accountId: string) => {
   return connectionStore.hasConnection(accountId);
 };
 
+const getOAuthRefreshToken = (accountId: string, account: Account) => {
+  const caldav = account.caldav;
+  if (caldav?.authType !== 'oauth') return undefined;
+  if (caldav.refreshToken) return caldav.refreshToken;
+
+  throw new OAuthReauthorizationRequiredError(
+    accountId,
+    caldav.serverType === 'fastmail'
+      ? 'Reconnect Fastmail to authorize this account again.'
+      : 'Reconnect this account to authorize it again.',
+  );
+};
+
+const isFatalOAuthRefreshError = (error: unknown) =>
+  error instanceof OAuthTokenPersistenceError || error instanceof OAuthReauthorizationRequiredError;
+
 export const reconnect = async (
   account: Account,
   context?: HttpRequestContext,
@@ -514,53 +534,48 @@ export const reconnect = async (
 
   if (caldav.authType === 'oauth') {
     let accessToken = caldav.password;
+    let refreshToken = getOAuthRefreshToken(account.id, account);
 
-    if (caldav.tokenExpiry) {
+    // Fastmail requires clients to keep using the current access token until
+    // the server rejects it with 401. other providers may still benefit from
+    // refreshing shortly before their advertised expiry
+    if (caldav.serverType !== 'fastmail' && caldav.tokenExpiry) {
       const expiresAt = new Date(caldav.tokenExpiry).getTime();
       const now = Date.now();
       const bufferMs = 60 * 1000;
 
-      if (now >= expiresAt - bufferMs && caldav.refreshToken) {
+      if (now >= expiresAt - bufferMs && refreshToken) {
         try {
-          let fresh: { accessToken: string; refreshToken: string; tokenExpiry: string };
-          if (caldav.serverType === 'fastmail') {
-            fresh = await refreshFastmailToken(caldav.refreshToken);
-          } else if (caldav.serverType === 'stalwart') {
-            fresh = await refreshStalwartToken(
-              caldav.serverUrl,
-              caldav.refreshToken,
-              caldav.oauthClientId,
-              { acceptInvalidCerts: caldav.acceptInvalidCerts },
-            );
-          } else {
-            throw new Error(`OAuth refresh not implemented for ${caldav.serverType}`);
-          }
+          const fresh = await refreshOAuthAccountToken(account.id, refreshToken);
           accessToken = fresh.accessToken;
-          updateAccount(account.id, {
-            caldav: {
-              ...caldav,
-              password: fresh.accessToken,
-              refreshToken: fresh.refreshToken,
-              tokenExpiry: fresh.tokenExpiry,
-            },
-          });
+          refreshToken = fresh.refreshToken;
         } catch (e) {
+          if (isFatalOAuthRefreshError(e)) throw e;
           console.warn('[CalDAV] Token refresh failed, retrying with existing token:', e);
         }
       }
     }
 
-    await connectWithBearer(
-      connectionId,
-      caldav.serverUrl,
-      caldav.username,
-      accessToken,
-      caldav.serverType ?? 'generic',
-      caldav.calendarHomeUrl,
-      caldav.principalUrl,
-      caldav.acceptInvalidCerts,
-      context,
-    );
+    const connectBearer = (token: string) =>
+      connectWithBearer(
+        connectionId,
+        caldav.serverUrl,
+        caldav.username,
+        token,
+        caldav.serverType ?? 'generic',
+        caldav.calendarHomeUrl,
+        caldav.principalUrl,
+        caldav.acceptInvalidCerts,
+        context,
+      );
+
+    try {
+      await connectBearer(accessToken);
+    } catch (error) {
+      if (!refreshToken || !isUnauthorizedError(error)) throw error;
+      const fresh = await refreshOAuthAccountToken(account.id, refreshToken);
+      await connectBearer(fresh.accessToken);
+    }
     return;
   }
 
@@ -586,4 +601,21 @@ export const getConnection = (accountId: string): Connection => {
   const conn = connectionStore.getConnection(accountId);
   if (!conn) throw new Error('Account not connected');
   return conn;
+};
+
+export const replaceBearerToken = (accountId: string, accessToken: string): Connection => {
+  const connection = getConnection(accountId);
+  if (!connection.credentials.bearerToken) {
+    throw new Error(`Cannot replace bearer token for non-OAuth account ${accountId}.`);
+  }
+
+  const updated = {
+    ...connection,
+    credentials: {
+      ...connection.credentials,
+      bearerToken: accessToken,
+    },
+  };
+  connectionStore.setConnection(accountId, updated);
+  return updated;
 };
