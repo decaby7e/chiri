@@ -47,16 +47,30 @@ class Store {
   private listeners: Set<DataChangeListener> = new Set();
   private batchDepth = 0;
   private notifyPending = false;
+  private unsubscribeDatabase: (() => void) | null = null;
 
   subscribe(listener: DataChangeListener) {
     this.listeners.add(listener);
-    db.subscribe(listener);
+    // SQLite completions must use the same batching gate as cache writes.
+    // A direct subscription per listener both bypassed batching and leaked
+    // invalidation callbacks whenever a component unmounted.
+    if (!this.unsubscribeDatabase) {
+      this.unsubscribeDatabase = db.subscribe(() => this.notify());
+    }
     return () => {
       this.listeners.delete(listener);
+      if (this.listeners.size === 0) {
+        this.unsubscribeDatabase?.();
+        this.unsubscribeDatabase = null;
+      }
     };
   }
 
   notify() {
+    if (this.batchDepth > 0) {
+      this.notifyPending = true;
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 
@@ -119,10 +133,6 @@ class Store {
 
   save(data: DataStore) {
     this.cache = data;
-    if (this.batchDepth > 0) {
-      this.notifyPending = true;
-      return;
-    }
     this.notify();
   }
 
