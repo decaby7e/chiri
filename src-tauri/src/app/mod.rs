@@ -16,7 +16,10 @@ use crate::{http, install, logging, notifications, onboarding, push, schema, tra
 type AppRuntime = tauri::Wry;
 
 pub fn run() {
-    setup::configure_process_environment();
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    let renderer_preferences =
+        linux::renderer::configure_process_environment(&context.config().identifier);
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
@@ -52,7 +55,9 @@ pub fn run() {
         .manage(push::ntfy::NtfySseState::default());
 
     #[cfg(target_os = "linux")]
-    let builder = builder.manage(push::kunifiedpush::UnifiedPushState::default());
+    let builder = builder
+        .manage(renderer_preferences)
+        .manage(push::kunifiedpush::UnifiedPushState::default());
 
     builder
         .invoke_handler(tauri::generate_handler![
@@ -78,6 +83,10 @@ pub fn run() {
             linux::desktop::is_kde_desktop,
             #[cfg(target_os = "linux")]
             linux::desktop::is_tray_host_available,
+            #[cfg(target_os = "linux")]
+            linux::renderer::get_linux_renderer_preferences,
+            #[cfg(target_os = "linux")]
+            linux::renderer::set_linux_renderer_preferences,
             #[cfg(target_os = "linux")]
             push::kunifiedpush::kunifiedpush_available,
             #[cfg(target_os = "linux")]
@@ -142,7 +151,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             window::handle_window_event(window, event);
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running tauri application")
         .run(events::handle_run_event);
 }

@@ -5,8 +5,10 @@ import AlertTriangle from 'lucide-react/icons/alert-triangle';
 import { useEffect, useState } from 'react';
 import { TrayHostWarningBanner } from '$components/banners/TrayHostWarningBanner';
 import { LoadingSpinner } from '$components/LoadingSpinner';
+import { LinuxRendererSettings } from '$components/settings/LinuxRendererSettings';
 import { useSettingsStore } from '$context/settingsContext';
 import { useAutostart } from '$hooks/system/useAutostart';
+import { useLinuxRenderer } from '$hooks/system/useLinuxRenderer';
 import { useTrayHostAvailability } from '$hooks/system/useTrayHostAvailability';
 import {
   installAppImageDesktopIntegration,
@@ -27,6 +29,7 @@ const formatRestartReasons = (reasons: string[]) => {
 
 export const SystemSettings = () => {
   const autostart = useAutostart();
+  const renderer = useLinuxRenderer();
   const isLinux = isLinuxPlatform();
   const isMac = isMacPlatform();
   const [isAppImage, setIsAppImage] = useState<boolean | null>(null);
@@ -50,7 +53,10 @@ export const SystemSettings = () => {
   } = useSettingsStore();
 
   const confirmBeforeQuitChanged = isMac && confirmBeforeQuit !== confirmBeforeQuitAppliedValue;
-  const restartReasons = [...(confirmBeforeQuitChanged ? ['quit warning'] : [])];
+  const restartReasons = [
+    ...(confirmBeforeQuitChanged ? ['quit warning'] : []),
+    ...(isLinux && renderer.restartRequired ? ['renderer compatibility mode'] : []),
+  ];
   const restartRequired = restartReasons.length > 0;
   const restartRequiredMessage = `Restart to apply ${formatRestartReasons(restartReasons)} changes`;
   const launchAtLoginLoading = autostart.enabled === null;
@@ -256,6 +262,8 @@ export const SystemSettings = () => {
         )}
       </div>
 
+      {isLinux && <LinuxRendererSettings renderer={renderer} />}
+
       {isMac && (
         <div className="overflow-hidden rounded-lg border border-surface-300 bg-white dark:border-surface-700 dark:bg-surface-800">
           <label
@@ -313,7 +321,8 @@ export const SystemSettings = () => {
             <button
               type="button"
               onClick={handleRestart}
-              className="shrink-0 rounded-lg bg-primary-500 px-3 py-1.5 font-medium text-primary-contrast text-sm outline-hidden transition-colors hover:bg-primary-600 focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-inset"
+              disabled={renderer.pending}
+              className="shrink-0 rounded-lg bg-primary-500 px-3 py-1.5 font-medium text-primary-contrast text-sm outline-hidden transition-colors hover:bg-primary-600 focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50"
             >
               Restart now
             </button>

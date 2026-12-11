@@ -5,15 +5,6 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use super::AppRuntime;
 use crate::{legacy, notifications};
 
-pub(super) fn configure_process_environment() {
-    // on Linux, WebKitGTK 2.42+ allocates DMA-BUF buffers via GBM, which is broken
-    // on NVIDIA proprietary drivers under Wayland and causes an immediate crash ("Error 71: Protocol error")
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-    }
-}
-
 pub(super) fn focus_main_window(app: &tauri::AppHandle<AppRuntime>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();

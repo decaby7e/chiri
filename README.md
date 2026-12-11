@@ -106,6 +106,10 @@ Chiri is available via nixpkgs.
 ```
 
 ## Linux
+
+### Renderer compatibility
+If scrolling is slow, try disabling **Renderer compatibility mode** in **Settings → Startup & Window**, then restart Chiri. Keep it enabled if your graphics driver needs the compatibility workaround, especially with NVIDIA/Wayland. See [Linux renderer settings](docs/LINUX_RENDERING.md) for persistence details and startup recovery.
+
 ### AppImage
 Chiri is available as an AppImage via GitHub releases.
 
