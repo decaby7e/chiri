@@ -215,6 +215,17 @@ export const updateTask = async (conn: Connection, task: Task) => {
   }
 };
 
+const isDeleteConfirmed = (status: number) =>
+  status === 204 || status === 200 || status === 404 || status === 410;
+
+const resourceIsGone = async (conn: Connection, href: string) => {
+  const propfindBody =
+    `<?xml version="1.0" encoding="utf-8"?>` +
+    `<d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>`;
+  const response = await propfind(href, conn.credentials, propfindBody, '0');
+  return response.status === 404 || response.status === 410;
+};
+
 export const deleteTask = async (conn: Connection, task: Task) => {
   if (!task.href) {
     log.error('Task has no href for deletion');
@@ -223,12 +234,16 @@ export const deleteTask = async (conn: Connection, task: Task) => {
 
   try {
     const response = await del(task.href, conn.credentials, task.etag);
-    if (
-      response.status === 204 ||
-      response.status === 200 ||
-      response.status === 404 ||
-      response.status === 410
-    ) {
+    if (isDeleteConfirmed(response.status)) {
+      return true;
+    }
+
+    // SabreDAV (Nextcloud) evaluates If-Match against a missing resource and
+    // answers 412 rather than 404, so a deletion whose resource is already
+    // gone would be retried forever. a genuinely stale etag (resource still
+    // present) stays a failure so a remote edit isn't silently overwritten
+    if (response.status === 412 && task.etag && (await resourceIsGone(conn, task.href))) {
+      log.info(`Task was already deleted on server: ${task.href}`);
       return true;
     }
 

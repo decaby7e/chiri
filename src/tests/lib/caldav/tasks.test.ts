@@ -241,8 +241,34 @@ describe('deleteTask', () => {
     expect(http.del).toHaveBeenCalledWith(existingTask.href, conn.credentials, 'tag');
   });
 
-  it('returns false on 412 (etag mismatch; task changed before delete)', async () => {
+  it('returns false on 412 when the resource still exists (stale etag)', async () => {
     vi.mocked(http.del).mockResolvedValueOnce(ok(412));
+    vi.mocked(http.propfind).mockResolvedValueOnce(ok(207));
+
+    expect(await deleteTask(conn, existingTask)).toBe(false);
+    expect(http.del).toHaveBeenCalledOnce();
+  });
+
+  it.each([404, 410])(
+    'returns true on 412 when the resource is already gone (PROPFIND %i)',
+    async (status) => {
+      vi.mocked(http.del).mockResolvedValueOnce(ok(412));
+      vi.mocked(http.propfind).mockResolvedValueOnce(ok(status));
+
+      expect(await deleteTask(conn, existingTask)).toBe(true);
+      expect(http.propfind).toHaveBeenCalledWith(
+        existingTask.href,
+        conn.credentials,
+        expect.any(String),
+        '0',
+      );
+      expect(http.del).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('returns false on 412 when the existence check itself fails', async () => {
+    vi.mocked(http.del).mockResolvedValueOnce(ok(412));
+    vi.mocked(http.propfind).mockResolvedValueOnce(ok(500));
 
     expect(await deleteTask(conn, existingTask)).toBe(false);
   });
