@@ -2,13 +2,13 @@ import {
   type DragEndEvent,
   type DragMoveEvent,
   type DragStartEvent,
-  PointerSensor,
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TASK_LIST_INDENT_SHIFT_SIZE } from '$constants';
 import { useReorderTasks } from '$hooks/queries/useTasks';
+import { RecoverablePointerSensor } from '$lib/dnd/RecoverablePointerSensor';
 import type { FlattenedTask } from '$types/store/tasks';
 
 export const truncateName = (name: string, maxLength = 20) => {
@@ -39,7 +39,9 @@ export const useSortableDrag = ({
   const [targetParentName, setTargetParentName] = useState<string | null>(null);
   const originalIndentRef = useRef(0);
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
+  const sensors = useSensors(
+    useSensor(RecoverablePointerSensor, { activationConstraint: { distance: 8 } }),
+  );
 
   // hide carried children of the dragged item during drag to avoid empty space
   const visibleItems = useMemo(() => {
