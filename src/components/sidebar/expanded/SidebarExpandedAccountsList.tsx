@@ -9,27 +9,37 @@ import {
 } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import ArrowUpDown from 'lucide-react/icons/arrow-up-down';
+import MoreVertical from 'lucide-react/icons/more-vertical';
 import Plus from 'lucide-react/icons/plus';
 import Users from 'lucide-react/icons/users';
 import { type MouseEvent, useCallback, useRef, useState } from 'react';
 import { SidebarExpandedAccountItem } from '$components/sidebar/expanded/SidebarExpandedAccountItem';
+import { SidebarExpandedAccountItemDisconnectedIndicator } from '$components/sidebar/expanded/SidebarExpandedAccountItemDisconnectedIndicator';
 import { SidebarExpandedAccountsSortMenu } from '$components/sidebar/expanded/SidebarExpandedAccountsSortMenu';
+import { SidebarExpandedCalendarList } from '$components/sidebar/expanded/SidebarExpandedCalendarList';
 import { SidebarExpandedSectionHeader } from '$components/sidebar/expanded/SidebarExpandedSectionHeader';
 import { Tooltip } from '$components/Tooltip';
 import { useReorderAccounts } from '$hooks/queries/useAccounts';
 import { useAccountSortConfig, useCalendarSortConfig } from '$hooks/queries/useUIState';
 import type { Account } from '$types/account';
 import type { Task } from '$types/task/model';
+import { getFlattenedSidebarAccount } from '$utils/sidebar';
 
 interface SidebarAccountsListProps {
   accounts: Account[];
   tasks: Task[];
   expandedAccounts: Set<string>;
   activeCalendarId: string | null;
-  contextMenu: { type: string; id: string; accountId?: string } | null;
+  contextMenu: {
+    type: string;
+    id: string;
+    accountId?: string;
+    source?: 'account-menu-trigger';
+  } | null;
   isAnyModalOpen: boolean;
   activeAccountMenuTriggerId: string | null;
   showTaskCounts: boolean;
+  flattenSingleAccount: boolean;
   accountsSectionCollapsed: boolean;
   onToggleAccountsSection: () => void;
   onContextMenu: (
@@ -53,6 +63,7 @@ export const SidebarExpandedAccountsList = ({
   isAnyModalOpen,
   activeAccountMenuTriggerId,
   showTaskCounts,
+  flattenSingleAccount,
   accountsSectionCollapsed,
   onToggleAccountsSection,
   onContextMenu,
@@ -74,6 +85,18 @@ export const SidebarExpandedAccountsList = ({
   );
 
   const closeSortMenu = useCallback(() => setShowSortMenu(false), []);
+
+  // with a single account, its header is redundant: list its calendars directly and
+  // surface the account's actions (menu, status) on the section header instead
+  const flattenedAccount = getFlattenedSidebarAccount(accounts, flattenSingleAccount);
+  const isFlattenedAccountMenuOpen =
+    !!flattenedAccount &&
+    contextMenu?.type === 'account' &&
+    contextMenu.id === flattenedAccount.id &&
+    contextMenu.source === 'account-menu-trigger';
+  const isFlattenedAccountMenuActive =
+    isFlattenedAccountMenuOpen ||
+    (!!flattenedAccount && activeAccountMenuTriggerId === flattenedAccount.id);
 
   const getAccountTaskCount = (accountId: string) =>
     tasks.filter(
@@ -158,7 +181,20 @@ export const SidebarExpandedAccountsList = ({
         icon={Users}
         collapsed={accountsSectionCollapsed}
         onToggle={onToggleAccountsSection}
-        onContextMenu={(e) => onContextMenu(e, 'accounts-section', 'accounts')}
+        onContextMenu={(e) =>
+          flattenedAccount
+            ? onContextMenu(e, 'account', flattenedAccount.id)
+            : onContextMenu(e, 'accounts-section', 'accounts')
+        }
+        labelAdornment={
+          flattenedAccount ? (
+            <SidebarExpandedAccountItemDisconnectedIndicator
+              accountId={flattenedAccount.id}
+              isCalDAV={!!flattenedAccount.caldav}
+            />
+          ) : undefined
+        }
+        actionsInsetClassName={flattenedAccount ? 'pr-28' : undefined}
         actions={
           <>
             <Tooltip content="List order" position="top">
@@ -189,6 +225,27 @@ export const SidebarExpandedAccountsList = ({
                 <Plus className="h-4 w-4" />
               </button>
             </Tooltip>
+
+            {flattenedAccount && (
+              <Tooltip content={`${flattenedAccount.name} menu`} position="top">
+                <button
+                  type="button"
+                  aria-label={`${flattenedAccount.name} account menu`}
+                  data-account-menu-trigger={flattenedAccount.id}
+                  aria-expanded={isFlattenedAccountMenuOpen}
+                  aria-haspopup="menu"
+                  onClick={(e) => onContextMenu(e, 'account', flattenedAccount.id)}
+                  onContextMenu={(e) => onContextMenu(e, 'account', flattenedAccount.id)}
+                  className={`flex h-9 w-8 shrink-0 items-center justify-center rounded-lg outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-inset ${
+                    isFlattenedAccountMenuActive
+                      ? 'bg-surface-300 text-surface-700 dark:bg-surface-600 dark:text-surface-200'
+                      : `text-surface-500 dark:text-surface-400 ${!isAnyModalOpen ? 'hover:bg-surface-300 hover:text-surface-700 dark:hover:bg-surface-600 dark:hover:text-surface-300' : ''}`
+                  }`}
+                >
+                  <MoreVertical className="h-4 w-4" />
+                </button>
+              </Tooltip>
+            )}
           </>
         }
       />
@@ -214,6 +271,19 @@ export const SidebarExpandedAccountsList = ({
             <div className="px-3 py-1 text-sm text-surface-500 dark:text-surface-400">
               No accounts. Click + to add one!
             </div>
+          ) : flattenedAccount ? (
+            <SidebarExpandedCalendarList
+              account={flattenedAccount}
+              tasks={tasks}
+              activeCalendarId={activeCalendarId}
+              contextMenu={contextMenu}
+              isAnyModalOpen={isAnyModalOpen}
+              isAnyAccountDragging={false}
+              showTaskCounts={showTaskCounts}
+              calendarSortConfig={calendarSortConfig}
+              onContextMenu={onContextMenu}
+              onSelectCalendar={onSelectCalendar}
+            />
           ) : accountSortConfig.mode === 'manual' ? (
             <div ref={accountsDragBoundsRef}>
               <DndContext

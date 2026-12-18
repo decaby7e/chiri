@@ -29,6 +29,7 @@ export interface SidebarExpandedSectionsProps {
   isAnyModalOpen: boolean;
   activeAccountMenuTriggerId: string | null;
   showSidebarTaskCounts: boolean;
+  flattenSingleAccount: boolean;
   localSectionCollapsed: boolean;
   accountsSectionCollapsed: boolean;
   filtersSectionCollapsed: boolean;
@@ -73,6 +74,7 @@ export const SidebarExpandedSections = ({
   isAnyModalOpen,
   activeAccountMenuTriggerId,
   showSidebarTaskCounts,
+  flattenSingleAccount,
   localSectionCollapsed,
   accountsSectionCollapsed,
   filtersSectionCollapsed,
@@ -148,6 +150,7 @@ export const SidebarExpandedSections = ({
           isAnyModalOpen={isAnyModalOpen}
           activeAccountMenuTriggerId={activeAccountMenuTriggerId}
           showTaskCounts={showSidebarTaskCounts}
+          flattenSingleAccount={flattenSingleAccount}
           accountsSectionCollapsed={accountsSectionCollapsed}
           onToggleAccountsSection={onToggleAccountsSection}
           onContextMenu={onContextMenu}

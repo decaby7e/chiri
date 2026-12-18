@@ -212,6 +212,7 @@ export const settingsStore = {
   setShowFiltersSection: (showFiltersSection: boolean) => setState({ showFiltersSection }),
   setShowTagsSection: (showTagsSection: boolean) => setState({ showTagsSection }),
   setShowSidebarTaskCounts: (showSidebarTaskCounts: boolean) => setState({ showSidebarTaskCounts }),
+  setFlattenSingleAccount: (flattenSingleAccount: boolean) => setState({ flattenSingleAccount }),
   setSidebarSectionOrder: (sidebarSectionOrder: SidebarSectionKey[]) =>
     setState({ sidebarSectionOrder }),
   setDefaultLaunchView: (defaultLaunchView: DefaultLaunchView) => setState({ defaultLaunchView }),

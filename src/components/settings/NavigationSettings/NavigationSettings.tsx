@@ -57,6 +57,8 @@ export const NavigationSettings = () => {
     setDefaultLaunchView,
     showSidebarTaskCounts,
     setShowSidebarTaskCounts,
+    flattenSingleAccount,
+    setFlattenSingleAccount,
     sidebarSectionOrder,
     setSidebarSectionOrder,
     showLocalSection,
@@ -170,6 +172,24 @@ export const NavigationSettings = () => {
             type="checkbox"
             checked={showSidebarTaskCounts}
             onChange={(e) => setShowSidebarTaskCounts(e.target.checked)}
+            className="shrink-0 rounded-sm border-surface-300 outline-hidden focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-offset-2"
+          />
+        </label>
+
+        <div className="border-surface-300 border-t dark:border-surface-700" />
+
+        <label className="flex items-center justify-between gap-4 p-4">
+          <div className="min-w-0">
+            <p className="text-sm text-surface-700 dark:text-surface-300">Flatten single account</p>
+            <p className="text-surface-500 text-xs dark:text-surface-400">
+              With only one account, list its calendars directly under Accounts without the account
+              header
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={flattenSingleAccount}
+            onChange={(e) => setFlattenSingleAccount(e.target.checked)}
             className="shrink-0 rounded-sm border-surface-300 outline-hidden focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-offset-2"
           />
         </label>

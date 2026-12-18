@@ -207,3 +207,26 @@ describe('task list scrolling', () => {
     expect(imported?.newTaskReveal).toBe('scroll');
   });
 });
+
+describe('sidebar single account flattening', () => {
+  it('flattens a single account by default when importing older settings', async () => {
+    const { importSettings } = await import('$lib/preferences/serialization');
+    const { defaultState } = await import('$context/settingsDefaults');
+
+    const imported = importSettings(JSON.stringify({ version: 1 }), defaultState);
+
+    expect(imported?.flattenSingleAccount).toBe(true);
+  });
+
+  it('round-trips a disabled single account flattening preference', async () => {
+    const { exportSettings, importSettings } = await import('$lib/preferences/serialization');
+    const { defaultState } = await import('$context/settingsDefaults');
+
+    const imported = importSettings(
+      exportSettings({ ...defaultState, flattenSingleAccount: false }),
+      defaultState,
+    );
+
+    expect(imported?.flattenSingleAccount).toBe(false);
+  });
+});

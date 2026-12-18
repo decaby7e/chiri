@@ -76,6 +76,8 @@ export interface SettingsState {
   showFiltersSection: boolean;
   showTagsSection: boolean;
   showSidebarTaskCounts: boolean;
+  /** list a lone CalDAV account's calendars directly under Accounts, without the account header */
+  flattenSingleAccount: boolean;
   sidebarSectionOrder: SidebarSectionKey[];
   defaultLaunchView: DefaultLaunchView;
   systemTrayAppliedValue: boolean;
@@ -179,6 +181,7 @@ interface SettingsActions {
   setShowFiltersSection: (show: boolean) => void;
   setShowTagsSection: (show: boolean) => void;
   setShowSidebarTaskCounts: (show: boolean) => void;
+  setFlattenSingleAccount: (flatten: boolean) => void;
   setSidebarSectionOrder: (order: SidebarSectionKey[]) => void;
   setDefaultLaunchView: (view: DefaultLaunchView) => void;
   setEnableSystemTray: (enabled: boolean) => void;

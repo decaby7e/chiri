@@ -61,6 +61,7 @@ export const defaultState: SettingsState = {
   showFiltersSection: true,
   showTagsSection: true,
   showSidebarTaskCounts: true,
+  flattenSingleAccount: true,
   sidebarSectionOrder: ['filters', 'local', 'accounts', 'tags'],
   defaultLaunchView: 'last-view',
   enableSystemTray: true,
