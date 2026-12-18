@@ -12,6 +12,7 @@ import {
   useState,
 } from 'react';
 import { ComposedInput } from '$components/ComposedInput';
+import { HeaderCollapseAllButton } from '$components/header/HeaderCollapseAllButton';
 import { getHeaderContextTitle, HeaderContextTitle } from '$components/header/HeaderContextTitle';
 import { HeaderViewMenu } from '$components/header/HeaderViewMenu';
 import { TaskBatchActionsBar } from '$components/header/TaskBatchActionsBar/TaskBatchActionsBar';
@@ -36,7 +37,7 @@ import {
   useSetTaskGroupConfig,
   useUIState,
 } from '$hooks/queries/useUIState';
-import { useVisibleTasks } from '$hooks/queries/useVisibleTasks';
+import { useVisibleTaskGroups } from '$hooks/queries/useVisibleTasks';
 import type { SortDirection, SortMode, TaskGroupMode } from '$types/sort';
 import { getMetaKeyLabel, getModifierJoiner } from '$utils/keyboard';
 import { pluralize } from '$utils/misc';
@@ -127,7 +128,11 @@ export const Header = ({
   const setShowCompletedTasksMutation = useSetShowCompletedTasks();
   const setMoveCompletedTasksToBottomMutation = useSetMoveCompletedTasksToBottom();
   const setShowUnstartedTasksMutation = useSetShowUnstartedTasks();
-  const visibleTasks = useVisibleTasks();
+  const visibleTaskGroups = useVisibleTaskGroups();
+  const visibleTasks = useMemo(
+    () => visibleTaskGroups.flatMap((group) => group.tasks),
+    [visibleTaskGroups],
+  );
   const { selectedTaskIdSet, clearSelection } = useTaskSelection();
 
   const searchQuery = uiState?.searchQuery ?? '';
@@ -359,6 +364,11 @@ export const Header = ({
                   </button>
                 </Tooltip>
               )}
+
+              <HeaderCollapseAllButton
+                className={headerIconButtonClass}
+                visibleTaskGroups={visibleTaskGroups}
+              />
 
               <HeaderViewMenu
                 isAnyModalOpen={isAnyModalOpen}

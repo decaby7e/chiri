@@ -916,6 +916,30 @@ export const toggleTaskCollapsed = (id: string) => {
   dataStore.save({ ...data, tasks });
 };
 
+export const setTasksCollapsed = (ids: readonly string[], isCollapsed: boolean) => {
+  const data = dataStore.load();
+  const idSet = new Set(ids);
+  const changedIds = data.tasks
+    .filter((t) => idSet.has(t.id) && !!t.isCollapsed !== isCollapsed)
+    .map((t) => t.id);
+  if (changedIds.length === 0) return;
+
+  const changedIdSet = new Set(changedIds);
+  const tasks = data.tasks.map((t) => (changedIdSet.has(t.id) ? { ...t, isCollapsed } : t));
+  dataStore.save({ ...data, tasks });
+
+  // coalesce the per-task SQLite completions so a large list doesn't flood the UI
+  dataStore.beginBatch();
+  Promise.allSettled(changedIds.map((id) => db.updateTask(id, { isCollapsed })))
+    .then((results) => {
+      const failure = results.find((result) => result.status === 'rejected');
+      if (failure?.status === 'rejected') {
+        log.error('Failed to persist task collapse:', failure.reason);
+      }
+    })
+    .finally(() => dataStore.endBatch());
+};
+
 // task tags
 export const addTagToTask = (taskId: string, tagId: string) => {
   const task = getTaskById(taskId);
