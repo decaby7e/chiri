@@ -13,6 +13,43 @@ const countAllDescendants = (tasks: Task[], parentUid: string): number => {
   return children.reduce((acc, child) => acc + 1 + countAllDescendants(tasks, child.uid), 0);
 };
 
+/** subtasks that a delete would actually affect: the rest are already in Recently Deleted */
+const countActiveDescendants = (tasks: Task[], parentUid: string) =>
+  countAllDescendants(
+    tasks.filter((t) => !t.deletedAt),
+    parentUid,
+  );
+
+const hasSelectedAncestor = (task: Task, tasks: Task[], selectedUids: Set<string>) => {
+  const seen = new Set<string>();
+  let parentUid = task.parentUid;
+  while (parentUid && !seen.has(parentUid)) {
+    if (selectedUids.has(parentUid)) return true;
+    seen.add(parentUid);
+    parentUid = tasks.find((t) => t.uid === parentUid)?.parentUid;
+  }
+  return false;
+};
+
+const getSubtaskChoiceMessage = (
+  tasksWithSubtasks: Array<{ task: Task; count: number }>,
+  taskCount: number,
+  permanent: boolean,
+) => {
+  const keepHint = 'Keep subtasks to turn them into regular tasks.';
+  const deleteHint = permanent
+    ? 'Delete all to permanently delete them too. This cannot be undone.'
+    : 'Delete all to move them to Recently Deleted too.';
+
+  if (taskCount === 1) {
+    const { count } = tasksWithSubtasks[0];
+    return `This task has ${count} ${pluralize(count, 'subtask')}. ${keepHint} ${deleteHint}`;
+  }
+
+  const withCount = tasksWithSubtasks.length;
+  return `${withCount} of the ${taskCount} selected tasks have subtasks. ${keepHint} ${deleteHint}`;
+};
+
 const getPermanentDeleteMessage = (task: Task, tasks: Task[], deleteChildren: boolean) => {
   const descendantCount = countAllDescendants(tasks, task.uid);
 
@@ -52,7 +89,50 @@ export const useTaskDeletion = () => {
   const deleteTaskMutation = useDeleteTask();
   const permanentDeleteTaskMutation = usePermanentDeleteTask();
   const setRecentlyDeletedViewMutation = useSetRecentlyDeletedView();
-  const { confirm, close } = useConfirmDialog();
+  const { confirm, confirmWithAlternate, close } = useConfirmDialog();
+
+  /**
+   * with the "ask" setting, a parent with subtasks gets a three-way dialog instead of the
+   * plain confirmation. returns null when the user cancels, otherwise whether to delete
+   * subtasks and whether the dialog already counted as the user's confirmation
+   */
+  const resolveDeleteChildren = useCallback(
+    async (
+      tasksToAsk: Task[],
+      { permanent, title, subtitle }: { permanent: boolean; title: string; subtitle: string },
+    ): Promise<{ deleteChildren: boolean; asked: boolean } | null> => {
+      if (deleteSubtasksWithParent !== 'ask') {
+        return { deleteChildren: deleteSubtasksWithParent === 'delete', asked: false };
+      }
+
+      const selectedUids = new Set(tasksToAsk.map((task) => task.uid));
+      const tasksWithSubtasks = tasksToAsk.flatMap((task) => {
+        const count = permanent
+          ? countAllDescendants(tasks, task.uid)
+          : countActiveDescendants(tasks, task.uid);
+        // a selected parent of a selected task already covers that task's subtree
+        return count > 0 && !hasSelectedAncestor(task, tasks, selectedUids)
+          ? [{ task, count }]
+          : [];
+      });
+
+      if (tasksWithSubtasks.length === 0) return { deleteChildren: true, asked: false };
+
+      const choice = await confirmWithAlternate({
+        title,
+        subtitle,
+        message: getSubtaskChoiceMessage(tasksWithSubtasks, tasksToAsk.length, permanent),
+        confirmLabel: 'Delete all',
+        alternateLabel: 'Keep subtasks',
+        cancelLabel: 'Cancel',
+        destructive: true,
+      });
+      close();
+      if (choice === 'cancel') return null;
+      return { deleteChildren: choice === 'confirm', asked: true };
+    },
+    [close, confirmWithAlternate, deleteSubtasksWithParent, tasks],
+  );
 
   const moveTasksToRecentlyDeleted = useCallback(
     async (taskIds: Array<string | null | undefined>) => {
@@ -67,12 +147,23 @@ export const useTaskDeletion = () => {
 
       if (tasksToDelete.length === 0) return false;
 
-      const deleteChildren = deleteSubtasksWithParent === 'delete';
       const normalTasks = tasksToDelete.filter(
         (task) => !isDiscardableUntitledLocalDraft(task, tasks),
       );
+      const subtitleFor = (taskCount: number) =>
+        taskCount === 1
+          ? normalTasks[0].title || 'Untitled task'
+          : `${taskCount} selected ${pluralize(taskCount, 'task')}`;
 
-      if (confirmBeforeMoveToRecentlyDeleted && normalTasks.length > 0) {
+      const resolution = await resolveDeleteChildren(normalTasks, {
+        permanent: false,
+        title: 'Move to Recently Deleted',
+        subtitle: normalTasks.length > 0 ? subtitleFor(normalTasks.length) : '',
+      });
+      if (!resolution) return false;
+      const { deleteChildren } = resolution;
+
+      if (confirmBeforeMoveToRecentlyDeleted && !resolution.asked && normalTasks.length > 0) {
         const taskCount = normalTasks.length;
         const message =
           taskCount === 1
@@ -81,10 +172,7 @@ export const useTaskDeletion = () => {
 
         const confirmed = await confirm({
           title: 'Move to Recently Deleted',
-          subtitle:
-            taskCount === 1
-              ? normalTasks[0].title || 'Untitled task'
-              : `${taskCount} selected ${pluralize(taskCount, 'task')}`,
+          subtitle: subtitleFor(taskCount),
           message,
           confirmLabel: 'Move to Recently Deleted',
           cancelLabel: 'Cancel',
@@ -122,10 +210,10 @@ export const useTaskDeletion = () => {
       close,
       confirm,
       confirmBeforeMoveToRecentlyDeleted,
-      deleteSubtasksWithParent,
       deleteTaskMutation,
       hasSeenRecentlyDeletedToast,
       permanentDeleteTaskMutation,
+      resolveDeleteChildren,
       setHasSeenRecentlyDeletedToast,
       setRecentlyDeletedViewMutation,
       tasks,
@@ -150,9 +238,27 @@ export const useTaskDeletion = () => {
 
       if (tasksToDelete.length === 0) return false;
 
-      const deleteChildren = deleteSubtasksWithParent === 'delete';
-
       const taskCount = tasksToDelete.length;
+      const subtitle =
+        taskCount === 1
+          ? tasksToDelete[0].title || 'Untitled task'
+          : `${taskCount} selected ${pluralize(taskCount, 'task')}`;
+
+      const resolution = await resolveDeleteChildren(tasksToDelete, {
+        permanent: true,
+        title: 'Delete permanently',
+        subtitle,
+      });
+      if (!resolution) return false;
+      const { deleteChildren } = resolution;
+
+      if (resolution.asked) {
+        for (const task of tasksToDelete) {
+          permanentDeleteTaskMutation.mutate({ id: task.id, deleteChildren });
+        }
+        return true;
+      }
+
       const message =
         taskCount === 1
           ? getPermanentDeleteMessage(tasksToDelete[0], tasks, deleteChildren)
@@ -163,10 +269,7 @@ export const useTaskDeletion = () => {
 
       const confirmed = await confirm({
         title: 'Delete permanently',
-        subtitle:
-          taskCount === 1
-            ? tasksToDelete[0].title || 'Untitled task'
-            : `${taskCount} selected ${pluralize(taskCount, 'task')}`,
+        subtitle,
         message,
         confirmLabel: 'Delete permanently',
         cancelLabel: 'Cancel',
@@ -180,7 +283,7 @@ export const useTaskDeletion = () => {
       }
       return true;
     },
-    [close, confirm, deleteSubtasksWithParent, permanentDeleteTaskMutation, tasks],
+    [close, confirm, permanentDeleteTaskMutation, resolveDeleteChildren, tasks],
   );
 
   const deleteTaskPermanently = useCallback(

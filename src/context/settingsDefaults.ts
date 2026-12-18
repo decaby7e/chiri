@@ -19,7 +19,7 @@ export const defaultState: SettingsState = {
   syncOnStartup: true,
   syncOnReconnect: true,
   confirmBeforeMoveToRecentlyDeleted: false,
-  deleteSubtasksWithParent: 'delete',
+  deleteSubtasksWithParent: 'ask',
   autoEmptyRecentlyDeleted: true,
   recentlyDeletedRetentionDays: 30,
   startOfWeek: DEFAULT_DAY_OF_WEEK,

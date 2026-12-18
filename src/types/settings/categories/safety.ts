@@ -1,1 +1,1 @@
-export type SubtaskDeletionBehavior = 'delete' | 'keep';
+export type SubtaskDeletionBehavior = 'ask' | 'delete' | 'keep';

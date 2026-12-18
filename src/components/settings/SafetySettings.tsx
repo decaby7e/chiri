@@ -74,6 +74,7 @@ export const SafetySettings = () => {
               }
               className="shrink-0 rounded-lg border border-transparent bg-surface-100 text-sm text-surface-800 outline-hidden transition-colors focus:border-primary-ink focus:bg-white dark:bg-surface-700 dark:text-surface-200 dark:focus:bg-surface-800"
             >
+              <option value="ask">Ask each time</option>
               <option value="delete">Delete subtasks</option>
               <option value="keep">Keep subtasks</option>
             </Select>
