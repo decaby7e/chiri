@@ -1,7 +1,6 @@
-import type { AnimateLayoutChanges } from '@dnd-kit/sortable';
-import { defaultAnimateLayoutChanges, useSortable } from '@dnd-kit/sortable';
+import { useDraggable } from '@dnd-kit/core';
 import ChevronRight from 'lucide-react/icons/chevron-right';
-import { type CSSProperties, type MouseEvent, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, useEffect, useRef, useState } from 'react';
 import { DatePickerModal } from '$components/modals/DatePickerModal';
 import { RepeatModal } from '$components/modals/RepeatModal/RepeatModal';
 import { TaskItemBadges } from '$components/taskItem/TaskItemBadges';
@@ -31,24 +30,13 @@ import type { Account } from '$types/account';
 import type { TaskTitleLines } from '$types/settings/categories/layout';
 import type { Task } from '$types/task/model';
 import { getContrastTextColor } from '$utils/color';
-import { getSortableItemDisabled, getSortableItemId } from '$utils/sortable';
-
-// moved outside component. does not close over any component state
-const createAnimateLayoutChanges =
-  (prefersReducedMotion: boolean): AnimateLayoutChanges =>
-  (args) => {
-    if (prefersReducedMotion) return false;
-    const { isSorting, wasDragging } = args;
-    if (wasDragging || !isSorting) return false;
-    return defaultAnimateLayoutChanges(args);
-  };
+import { getSortableItemId } from '$utils/sortable';
 
 const BADGE_VIEW_SWITCH_CURSOR_RESET_DELAY_FRAMES = 4;
 
 interface TaskItemProps {
   task: Task;
   depth: number;
-  ancestorIds: string[];
   isDragEnabled: boolean;
   isOverlay?: boolean;
   isMultiSelected?: boolean;
@@ -119,7 +107,6 @@ const shouldFocusSelectedTask = (
 export const TaskItem = ({
   task,
   depth,
-  ancestorIds,
   isDragEnabled,
   isOverlay,
   isMultiSelected = false,
@@ -209,27 +196,16 @@ export const TaskItem = ({
 
   const checkmarkColor = getContrastTextColor(resolvedAccentColor);
 
-  const sortableId = getSortableItemId(task.id, isOverlay);
-  const sortableDisabled = getSortableItemDisabled(isDragEnabled, isOverlay);
-
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useSortable({
-    id: sortableId,
-    disabled: sortableDisabled,
-    data: { ancestorIds },
-    animateLayoutChanges: createAnimateLayoutChanges(prefersReducedMotion),
+  // the task list moves the dragged task's own row to where it would land, so the row is
+  // never transformed; while dragged it's drawn as an empty slot under the drag overlay
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: getSortableItemId(task.id, isOverlay),
+    disabled: !isDragEnabled || !!isOverlay,
   });
 
   const mergedRef = (node: HTMLDivElement | null) => {
     setNodeRef(node);
     taskElementRef.current = node;
-  };
-
-  // disable all transitions - items will snap to positions immediately
-  // prevents the "jumping" animation when drag ends and displaced items return to their natural positions
-  const style: CSSProperties = {
-    transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
-    opacity: isDragging ? 0 : undefined,
-    pointerEvents: isDragging ? 'none' : undefined,
   };
 
   const isUnstarted = !!(task.startDate && new Date(task.startDate) > new Date());
@@ -336,7 +312,7 @@ export const TaskItem = ({
     isOverlay ? 'shadow-xl' : 'shadow-xs hover:shadow-md',
     getBorderClass(isVisuallySelected, task.priority),
     getOpacityClass(task.status, isUnstarted),
-    isDragging ? 'cursor-grabbing' : 'cursor-pointer',
+    isDragging ? 'task-drag-slot cursor-grabbing' : 'cursor-pointer',
     !isOverlay ? 'hover:bg-surface-50 dark:hover:bg-surface-800/70' : '',
     getSelectionClass(isSelected, isMultiSelected, isHighlighted, task.priority),
     getPriorityColor(task.priority),
@@ -376,7 +352,7 @@ export const TaskItem = ({
       {/* biome-ignore lint/a11y/useSemanticElements: task item div contains complex drag-drop layout that button element can't support */}
       <div
         ref={mergedRef}
-        style={{ ...style, marginLeft: `${marginLeft}px`, paddingLeft: `${paddingLeft}px` }}
+        style={{ marginLeft: `${marginLeft}px`, paddingLeft: `${paddingLeft}px` }}
         {...attributes}
         {...(isDragEnabled ? listeners : {})}
         onClick={handleClick}

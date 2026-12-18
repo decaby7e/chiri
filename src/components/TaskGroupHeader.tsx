@@ -1,4 +1,3 @@
-import { useDroppable } from '@dnd-kit/core';
 import CalendarSearch from 'lucide-react/icons/calendar-search';
 import ChevronDown from 'lucide-react/icons/chevron-down';
 import type { MouseEvent } from 'react';
@@ -11,9 +10,7 @@ interface TaskGroupHeaderProps {
   group: VisibleTaskGroup;
   isCollapsed: boolean;
   onToggleCollapsed: () => void;
-  /** lets a dragged task be dropped on the header to move it into this group */
-  isDroppable?: boolean;
-  /** a dragged task is hovering this group and may be dropped into it */
+  /** a dragged task from another group is headed into this one */
   isDropTarget?: boolean;
 }
 
@@ -21,15 +18,8 @@ export const TaskGroupHeader = ({
   group,
   isCollapsed,
   onToggleCollapsed,
-  isDroppable = false,
   isDropTarget = false,
 }: TaskGroupHeaderProps) => {
-  // collapsed groups have no task rows to drop on, so the header stands in for the whole group
-  const { setNodeRef } = useDroppable({
-    id: `group-header:${group.key}`,
-    data: { dropScope: group.key },
-    disabled: !isDroppable,
-  });
   const setActiveAccountMutation = useSetActiveAccount();
   const setActiveCalendarMutation = useSetActiveCalendar();
   const taskCount = group.tasks.length;
@@ -49,7 +39,6 @@ export const TaskGroupHeader = ({
 
   return (
     <div
-      ref={setNodeRef}
       className={`group flex w-full items-center gap-1 rounded pb-1 ${isDropTarget ? 'bg-primary-500/10 ring-2 ring-primary-ink/30' : ''}`}
     >
       <button

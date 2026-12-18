@@ -7,10 +7,11 @@ import { useEffect } from 'react';
 import { settingsStore } from '$context/settingsContext';
 import { requestSelectedTaskTitleAutofocus } from '$hooks/queries/useUIState';
 import { db } from '$lib/database';
+import type { TaskPlacement } from '$lib/dnd/taskListDrag';
 import { queryKeys } from '$lib/query-client';
 import { dataStore } from '$lib/store';
 import { addReminder, removeReminder, updateReminder } from '$lib/store/reminders';
-import { reorderTaskList, reorderTasks } from '$lib/store/reorder/tasks';
+import { moveTask, moveTaskInList, reorderTaskList, reorderTasks } from '$lib/store/reorder/tasks';
 import {
   addTagToTask,
   type ChildTaskFilter,
@@ -29,6 +30,7 @@ import {
   updateTasks,
 } from '$lib/store/tasks';
 import { buildStatusUpdates, getTaskStatusAfterCompletionToggle } from '$lib/task/status';
+import type { SortConfig } from '$types/sort';
 import type { DataStore } from '$types/store/state';
 import type { FlattenedTask } from '$types/store/tasks';
 import type { TaskCreationOptions } from '$types/task/creation';
@@ -327,50 +329,44 @@ export const useToggleTaskComplete = () => {
   });
 };
 
+interface ReorderTasksVariables {
+  activeId: string;
+  overId: string;
+  flattenedItems: FlattenedTask[];
+  targetIndent?: number;
+}
+
+interface MoveTaskVariables {
+  activeId: string;
+  placement: TaskPlacement;
+}
+
 /**
- * hook to reorder tasks
+ * shared mutation for drag reorders: applies the reorder to the cached task lists right away,
+ * then saves it and logs any parent change to the task history
  */
-export const useReorderTasks = () => {
+const useTaskOrderMutation = <TVariables extends { activeId: string }>(
+  computeReorder: (tasks: Task[], variables: TVariables, sortConfig: SortConfig) => Task[] | null,
+  saveReorder: (variables: TVariables) => Task[] | null,
+) => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    onMutate: ({
-      activeId,
-      overId,
-      flattenedItems,
-      targetIndent,
-    }: {
-      activeId: string;
-      overId: string;
-      flattenedItems: FlattenedTask[];
-      targetIndent?: number;
-    }) => {
+    onMutate: (variables: TVariables) => {
       const sortConfig = dataStore.load().ui.sortConfig;
       const reorderCachedTasks = (tasks: Task[] | undefined) => {
         if (!tasks) return tasks;
-        return (
-          reorderTaskList(tasks, activeId, overId, flattenedItems, sortConfig, targetIndent) ??
-          tasks
-        );
+        return computeReorder(tasks, variables, sortConfig) ?? tasks;
       };
 
       queryClient.setQueryData<Task[]>(queryKeys.tasks.all, reorderCachedTasks);
       queryClient.setQueryData<Task[]>(queryKeys.filteredTasks, reorderCachedTasks);
     },
-    mutationFn: async ({
-      activeId,
-      overId,
-      flattenedItems,
-      targetIndent,
-    }: {
-      activeId: string;
-      overId: string;
-      flattenedItems: FlattenedTask[];
-      targetIndent?: number;
-    }) => {
+    mutationFn: async (variables: TVariables) => {
+      const { activeId } = variables;
       const tasksBefore = getAllTasks();
       const taskBefore = tasksBefore.find((task) => task.id === activeId);
-      const reorderedTasks = reorderTasks(activeId, overId, flattenedItems, targetIndent);
+      const reorderedTasks = saveReorder(variables);
       const taskAfter = getTaskById(activeId);
 
       if (reorderedTasks) {
@@ -419,6 +415,27 @@ export const useReorderTasks = () => {
     },
   });
 };
+
+/**
+ * hook to reorder tasks relative to the task a dragged one was dropped over
+ */
+export const useReorderTasks = () =>
+  useTaskOrderMutation<ReorderTasksVariables>(
+    (tasks, { activeId, overId, flattenedItems, targetIndent }, sortConfig) =>
+      reorderTaskList(tasks, activeId, overId, flattenedItems, sortConfig, targetIndent),
+    ({ activeId, overId, flattenedItems, targetIndent }) =>
+      reorderTasks(activeId, overId, flattenedItems, targetIndent),
+  );
+
+/**
+ * hook to move a task to an explicit place in the task tree
+ */
+export const useMoveTask = () =>
+  useTaskOrderMutation<MoveTaskVariables>(
+    (tasks, { activeId, placement }, sortConfig) =>
+      moveTaskInList(tasks, activeId, placement, sortConfig),
+    ({ activeId, placement }) => moveTask(activeId, placement),
+  );
 
 export const useAddTagToTask = () => {
   const queryClient = useQueryClient();

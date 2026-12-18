@@ -1,9 +1,4 @@
-import { closestCenter, DndContext, DragOverlay, type Modifier } from '@dnd-kit/core';
-import {
-  SortableContext,
-  type SortingStrategy,
-  verticalListSortingStrategy,
-} from '@dnd-kit/sortable';
+import { DndContext, DragOverlay } from '@dnd-kit/core';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import ClipboardPlus from 'lucide-react/icons/clipboard-plus';
 import FunnelX from 'lucide-react/icons/funnel-x';
@@ -14,6 +9,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,39 +23,35 @@ import { DEFAULT_SORT_CONFIG, DEFAULT_TASK_GROUP_CONFIG } from '$constants';
 import { useSettingsStore } from '$context/settingsContext';
 import { useTaskGroupCollapse } from '$context/taskGroupCollapseContext';
 import { useTaskHighlight } from '$context/taskHighlightContext';
-import { useCreateTask, useUpdateTask } from '$hooks/queries/useTasks';
+import { useCreateTask, useMoveTask, useUpdateTask } from '$hooks/queries/useTasks';
 import { useUIState } from '$hooks/queries/useUIState';
-import { useVisibleTaskGroups, type VisibleTaskGroup } from '$hooks/queries/useVisibleTasks';
-import { truncateName, useSortableDrag } from '$hooks/ui/useSortableDrag';
+import { useVisibleTaskGroups } from '$hooks/queries/useVisibleTasks';
+import { truncateName } from '$hooks/ui/useSortableDrag';
+import {
+  lockTaskDragOverlayToColumn,
+  type TaskListDragMeasurements,
+  type TaskListDrop,
+  useTaskListDrag,
+} from '$hooks/ui/useTaskListDrag';
 import { useTaskListSelection } from '$hooks/ui/useTaskListSelection';
 import { useTaskRowScroll } from '$hooks/ui/useTaskRowScroll';
 import { loggers } from '$lib/logger';
 import { getDueDateForGroup, getEffectiveTaskGroupConfig } from '$lib/task/grouping';
+import type { TaskListRow } from '$lib/task/listRows';
 import type { LucideIcon } from '$types/lucide';
 import type { KeyboardShortcut } from '$types/shortcuts';
 import type { FlattenedTask } from '$types/store/tasks';
-import { getSortableItemKey } from '$utils/sortable';
 
 const TASK_ROW_ESTIMATED_HEIGHT = 104;
 const GROUP_HEADER_ESTIMATED_HEIGHT = 36;
 const TASK_LIST_OVERSCAN = 6;
+/** horizontal offset per nesting level of a task row */
+const TASK_DEPTH_INDENT = 24;
 
 const log = loggers.taskList;
 
-type TaskListRow =
-  | {
-      key: string;
-      type: 'group-header';
-      group: VisibleTaskGroup;
-      isCollapsed: boolean;
-    }
-  | {
-      key: string;
-      type: 'task';
-      group: VisibleTaskGroup;
-      task: FlattenedTask;
-      isLastInGroup: boolean;
-    };
+const estimateRowSize = (row: TaskListRow | undefined) =>
+  row?.type === 'group-header' ? GROUP_HEADER_ESTIMATED_HEIGHT : TASK_ROW_ESTIMATED_HEIGHT;
 
 /** the hint above the dragged task: the due-date group it moves to, or how it re-nests */
 const TaskDragLabel = ({
@@ -158,16 +150,9 @@ export const TaskList = () => {
   useEffect(() => {
     applyDefaultCollapsedGroups(visibleTaskGroups);
   }, [applyDefaultCollapsedGroups, visibleTaskGroups]);
-  const displayedTaskGroups = useMemo(
-    () => visibleTaskGroups.filter((group) => !collapsedGroupKeys.has(group.key)),
-    [collapsedGroupKeys, visibleTaskGroups],
-  );
-  const flattenedTasks = useMemo(
-    () => displayedTaskGroups.flatMap((group) => group.tasks),
-    [displayedTaskGroups],
-  );
   const createTaskMutation = useCreateTask();
   const updateTaskMutation = useUpdateTask();
+  const moveTaskMutation = useMoveTask();
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [revealTaskId, setRevealTaskId] = useState<string | null>(null);
   const newTaskInputRef = useRef<HTMLInputElement>(null);
@@ -181,14 +166,9 @@ export const TaskList = () => {
   const taskGroupKeys = useMemo(
     () =>
       new Map(
-        displayedTaskGroups.flatMap((group) => group.tasks.map((task) => [task.id, group.key])),
+        visibleTaskGroups.flatMap((group) => group.tasks.map((task) => [task.id, group.key])),
       ),
-    [displayedTaskGroups],
-  );
-  const getDragScope = useCallback(
-    (task: (typeof flattenedTasks)[number]) =>
-      effectiveTaskGroupConfig.mode === 'none' ? 'all' : (taskGroupKeys.get(task.id) ?? task.id),
-    [effectiveTaskGroupConfig.mode, taskGroupKeys],
+    [visibleTaskGroups],
   );
 
   // with due-date groups, dropping a task into another group moves its due date there.
@@ -219,92 +199,46 @@ export const TaskList = () => {
     },
     [updateTaskMutation],
   );
-
-  const {
-    activeItem: activeTask,
-    targetIndent,
-    targetParentName,
-    dropScopeTarget,
-    originalIndentRef,
-    visibleItems: visibleFlattenedTasks,
-    sensors,
-    handleDragStart,
-    handleDragMove,
-    handleDragEnd,
-    handleDragCancel,
-  } = useSortableDrag({
-    flattenedItems: flattenedTasks,
-    minIndent: 0,
-    getDragScope,
-    canDropInScope: canDropInGroup,
-    onDropInScope: handleDropInGroup,
-  });
-
-  // group headers accept drops for the other groups the dragged task can move to, which is
-  // the only way into a collapsed group
-  const isGroupHeaderDroppable = (groupKey: string) =>
-    !!activeTask &&
-    taskGroupKeys.get(activeTask.id) !== groupKey &&
-    canDropInGroup(activeTask, groupKey);
-  const isGroupDropTarget = (groupKey: string) =>
-    dropScopeTarget?.isAllowed === true && dropScopeTarget.scope === groupKey;
-  const getGroupLabel = (groupKey: string) =>
-    visibleTaskGroups.find((group) => group.key === groupKey)?.label ?? groupKey;
-
-  const visibleTaskIds = useMemo(
-    () => new Set(visibleFlattenedTasks.map((task) => task.id)),
-    [visibleFlattenedTasks],
-  );
-  const sortableTaskIds = useMemo(
-    () => visibleFlattenedTasks.map((task) => task.id),
-    [visibleFlattenedTasks],
-  );
-
-  // rows only make room for the dragged task inside its own group. hovering another group
-  // highlights that group instead, since the task can't be shown there until its date changes
-  const taskSortingStrategy = useCallback<SortingStrategy>(
-    (args) => {
-      const activeId = sortableTaskIds[args.activeIndex];
-      const overId = sortableTaskIds[args.overIndex];
-      if (activeId === undefined || overId === undefined) return null;
-      if (taskGroupKeys.get(activeId) !== taskGroupKeys.get(overId)) return null;
-      return verticalListSortingStrategy(args);
+  const handleTaskDrop = useCallback(
+    async ({ task, groupKey, groupChanged, placement }: TaskListDrop) => {
+      if (groupChanged && !(await handleDropInGroup(task, groupKey))) return;
+      if (placement) moveTaskMutation.mutate({ activeId: task.id, placement });
     },
-    [sortableTaskIds, taskGroupKeys],
+    [handleDropInGroup, moveTaskMutation],
   );
 
   const showGroupHeaders = effectiveTaskGroupConfig.mode !== 'none';
-  const taskListRows = useMemo(() => {
-    const rows: TaskListRow[] = [];
+  const dragMeasurementsRef = useRef<TaskListDragMeasurements | null>(null);
+  const {
+    rows: taskListRows,
+    sensors,
+    activeTask,
+    originGroupKey,
+    target: dragTarget,
+    targetParentName,
+    blockedGroupKey,
+    handleDragStart,
+    handleDragEnd,
+    handleDragCancel,
+  } = useTaskListDrag({
+    groups: visibleTaskGroups,
+    collapsedGroupKeys,
+    showGroupHeaders,
+    canDropInGroup,
+    measurementsRef: dragMeasurementsRef,
+    onDrop: handleTaskDrop,
+  });
 
-    for (const group of visibleTaskGroups) {
-      const isCollapsed = collapsedGroupKeys.has(group.key);
-      const tasks = group.tasks.filter((task) => visibleTaskIds.has(task.id));
-      if (tasks.length === 0 && !isCollapsed) continue;
+  const getGroupLabel = (groupKey: string) =>
+    visibleTaskGroups.find((group) => group.key === groupKey)?.label ?? groupKey;
+  // a header lights up when the dragged task is headed into its group from another one
+  const dropGroupKey =
+    activeTask && dragTarget && dragTarget.groupKey !== originGroupKey ? dragTarget.groupKey : null;
 
-      if (showGroupHeaders) {
-        rows.push({
-          key: `group:${group.key}`,
-          type: 'group-header',
-          group,
-          isCollapsed,
-        });
-      }
-
-      if (isCollapsed) continue;
-      for (const [index, task] of tasks.entries()) {
-        rows.push({
-          key: getSortableItemKey(task.id, task.parentUid),
-          type: 'task',
-          group,
-          task,
-          isLastInGroup: index === tasks.length - 1,
-        });
-      }
-    }
-
-    return rows;
-  }, [collapsedGroupKeys, showGroupHeaders, visibleTaskGroups, visibleTaskIds]);
+  const visibleTasks = useMemo(
+    () => taskListRows.flatMap((row) => (row.type === 'task' ? [row.task] : [])),
+    [taskListRows],
+  );
 
   const taskRowIndexById = useMemo(() => {
     const indexes = new Map<string, number>();
@@ -314,38 +248,14 @@ export const TaskList = () => {
     return indexes;
   }, [taskListRows]);
 
-  const groupTaskRowBounds = useMemo(() => {
-    const bounds = new Map<string, { first: number; last: number }>();
-    for (const [index, row] of taskListRows.entries()) {
-      if (row.type !== 'task') continue;
-      const current = bounds.get(row.group.key);
-      if (current) current.last = index;
-      else bounds.set(row.group.key, { first: index, last: index });
-    }
-    return bounds;
-  }, [taskListRows]);
-
-  const taskListRowOffsets = useMemo(() => {
-    const offsets = [0];
-    for (const row of taskListRows) {
-      const estimatedSize =
-        row.type === 'group-header' ? GROUP_HEADER_ESTIMATED_HEIGHT : TASK_ROW_ESTIMATED_HEIGHT;
-      offsets.push((offsets[offsets.length - 1] ?? 0) + estimatedSize);
-    }
-    return offsets;
-  }, [taskListRows]);
-
   const activeRowIndex = activeTask ? taskRowIndexById.get(activeTask.id) : undefined;
   const taskListVirtualizer = useVirtualizer({
     count: taskListRows.length,
     getScrollElement: () => taskListRef.current,
-    estimateSize: (index) =>
-      taskListRows[index]?.type === 'group-header'
-        ? GROUP_HEADER_ESTIMATED_HEIGHT
-        : TASK_ROW_ESTIMATED_HEIGHT,
+    estimateSize: (index) => estimateRowSize(taskListRows[index]),
     getItemKey: (index) => taskListRows[index]?.key ?? index,
-    // keep the dragged row mounted while a drag scrolls it out of view, so dnd-kit's active
-    // node stays in the document on long drags between groups
+    // keep the dragged row mounted even if its slot is scrolled out of view, so dnd-kit's
+    // active node stays in the document for the whole drag
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range);
       if (activeRowIndex === undefined || indexes.includes(activeRowIndex)) return indexes;
@@ -354,6 +264,16 @@ export const TaskList = () => {
     overscan: TASK_LIST_OVERSCAN,
     directDomUpdates: true,
     directDomUpdatesMode: 'position',
+  });
+
+  // a drag reads row positions from the virtualizer's sizes, the same ones it lays rows out
+  // with, rather than from the DOM, where rows come and go as the list scrolls
+  useLayoutEffect(() => {
+    dragMeasurementsRef.current = {
+      getRowSize: (row) => taskListVirtualizer.itemSizeCache.get(row.key) ?? estimateRowSize(row),
+      getContentTop: () => taskVirtualContentRef.current?.getBoundingClientRect().top ?? null,
+      scrollElement: taskListRef.current,
+    };
   });
 
   const setTaskVirtualContentRef = useCallback(
@@ -390,42 +310,6 @@ export const TaskList = () => {
     ...rowScrollTarget,
   });
 
-  const restrictTaskDragToGroup = useCallback<Modifier>(
-    ({ draggingNodeRect, transform }) => {
-      // a task that can move to another due-date group may leave its own
-      if (!activeTask || canLeaveGroup(activeTask)) return transform;
-      const activeGroupKey = taskGroupKeys.get(activeTask.id);
-      const rowBounds = activeGroupKey ? groupTaskRowBounds.get(activeGroupKey) : undefined;
-      const virtualContent = taskVirtualContentRef.current;
-      if (!rowBounds || !virtualContent || !draggingNodeRect) {
-        return transform;
-      }
-
-      const virtualContentTop = virtualContent.getBoundingClientRect().top;
-      const totalEstimatedSize = taskListRowOffsets[taskListRowOffsets.length - 1] ?? 0;
-      const measurementScale =
-        totalEstimatedSize > 0 ? taskListVirtualizer.getTotalSize() / totalEstimatedSize : 1;
-      const groupTop = virtualContentTop + taskListRowOffsets[rowBounds.first] * measurementScale;
-      const groupBottom =
-        virtualContentTop + taskListRowOffsets[rowBounds.last + 1] * measurementScale;
-      return {
-        ...transform,
-        y: Math.min(
-          Math.max(transform.y, groupTop - draggingNodeRect.top),
-          groupBottom - draggingNodeRect.bottom,
-        ),
-      };
-    },
-    [
-      activeTask,
-      canLeaveGroup,
-      groupTaskRowBounds,
-      taskGroupKeys,
-      taskListRowOffsets,
-      taskListVirtualizer,
-    ],
-  );
-
   const {
     clearSelection,
     handleSelectionCheckboxClick,
@@ -433,7 +317,7 @@ export const TaskList = () => {
     handleTaskContextMenu,
     isSelectionMode,
     selectedTaskIdSet,
-  } = useTaskListSelection({ visibleTasks: visibleFlattenedTasks });
+  } = useTaskListSelection({ visibleTasks });
 
   const handleCreateTaskFromInput = () => {
     const title = newTaskTitle.trim();
@@ -521,101 +405,89 @@ export const TaskList = () => {
         ref={taskListRef}
         className="app-task-list min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
-        <div className="px-4 pt-1.5 pb-4">
+        <div className={`px-4 pt-1.5 ${showGroupHeaders ? 'pb-6.5' : 'pb-4'}`}>
           <DndContext
             sensors={sensors}
-            collisionDetection={closestCenter}
-            modifiers={
-              effectiveTaskGroupConfig.mode === 'none' ? undefined : [restrictTaskDragToGroup]
-            }
+            autoScroll={false}
             onDragStart={handleDragStart}
-            onDragMove={handleDragMove}
             onDragEnd={handleDragEnd}
             onDragCancel={handleDragCancel}
           >
-            <SortableContext
-              items={sortableTaskIds}
-              strategy={taskSortingStrategy}
-              disabled={!isDragEnabled}
-            >
-              <div ref={setTaskVirtualContentRef} className="relative">
-                {taskListVirtualizer.getVirtualItems().map((virtualRow) => {
-                  const row = taskListRows[virtualRow.index];
-                  if (!row) return null;
+            <div ref={setTaskVirtualContentRef} className="relative">
+              {taskListVirtualizer.getVirtualItems().map((virtualRow) => {
+                const row = taskListRows[virtualRow.index];
+                if (!row) return null;
 
-                  return (
-                    <div
-                      key={row.key}
-                      data-index={virtualRow.index}
-                      ref={taskListVirtualizer.measureElement}
-                      className="absolute left-0 w-full"
-                    >
-                      {row.type === 'group-header' ? (
-                        <div className={row.isCollapsed ? 'pb-4' : ''}>
-                          <TaskGroupHeader
-                            group={row.group}
-                            isCollapsed={row.isCollapsed}
-                            isDroppable={isGroupHeaderDroppable(row.group.key)}
-                            isDropTarget={isGroupDropTarget(row.group.key)}
-                            onToggleCollapsed={() => toggleGroupCollapsed(row.group.key)}
-                          />
-                        </div>
-                      ) : (
-                        <div className={row.isLastInGroup && showGroupHeaders ? 'pb-4' : 'pb-1.5'}>
-                          <TaskItem
-                            task={row.task}
-                            depth={row.task.depth}
-                            ancestorIds={row.task.ancestorIds}
-                            isDragEnabled={isDragEnabled && !isSelectionMode}
-                            isMultiSelected={selectedTaskIdSet.has(row.task.id)}
-                            isSelectionMode={isSelectionMode}
-                            hideDueDateBadge={
-                              row.group.key.startsWith('due-date:') &&
-                              row.group.key !== 'due-date:overdue' &&
-                              !row.task.parentUid
-                            }
-                            hideStartDateBadge={
-                              row.group.key.startsWith('start-date:') && !row.task.parentUid
-                            }
-                            hideCalendarBadge={row.group.key.startsWith('calendar:')}
-                            onTaskClick={handleTaskClick}
-                            onSelectionCheckboxClick={handleSelectionCheckboxClick}
-                            onTaskContextMenu={handleTaskContextMenu}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </SortableContext>
+                // spacing lives on headers rather than on the last task of each group, so a
+                // row's size doesn't depend on where it is, which a drag relies on
+                return (
+                  <div
+                    key={row.key}
+                    data-index={virtualRow.index}
+                    ref={taskListVirtualizer.measureElement}
+                    className="absolute left-0 w-full"
+                  >
+                    {row.type === 'group-header' ? (
+                      <div
+                        className={`${row.isFirst ? '' : 'pt-2.5'} ${row.isCollapsed ? 'pb-1.5' : ''}`}
+                      >
+                        <TaskGroupHeader
+                          group={row.group}
+                          isCollapsed={row.isCollapsed}
+                          isDropTarget={row.group.key === dropGroupKey}
+                          onToggleCollapsed={() => toggleGroupCollapsed(row.group.key)}
+                        />
+                      </div>
+                    ) : (
+                      <div className="pb-1.5">
+                        <TaskItem
+                          task={row.task}
+                          depth={row.depth}
+                          isDragEnabled={isDragEnabled && !isSelectionMode}
+                          isMultiSelected={selectedTaskIdSet.has(row.task.id)}
+                          isSelectionMode={isSelectionMode}
+                          hideDueDateBadge={
+                            row.group.key.startsWith('due-date:') &&
+                            row.group.key !== 'due-date:overdue' &&
+                            !row.task.parentUid
+                          }
+                          hideStartDateBadge={
+                            row.group.key.startsWith('start-date:') && !row.task.parentUid
+                          }
+                          hideCalendarBadge={row.group.key.startsWith('calendar:')}
+                          onTaskClick={handleTaskClick}
+                          onSelectionCheckboxClick={handleSelectionCheckboxClick}
+                          onTaskContextMenu={handleTaskContextMenu}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
 
-            <DragOverlay dropAnimation={null}>
-              {activeTask ? (
+            <DragOverlay dropAnimation={null} modifiers={[lockTaskDragOverlayToColumn]}>
+              {activeTask && dragTarget ? (
                 <div
                   className="drag-overlay relative"
-                  style={{ marginLeft: `${targetIndent * 24}px` }}
+                  style={{
+                    marginLeft: `${(dragTarget.depth - activeTask.depth) * TASK_DEPTH_INDENT}px`,
+                    width: `calc(100% - ${(dragTarget.depth - activeTask.depth) * TASK_DEPTH_INDENT}px)`,
+                  }}
                 >
                   <TaskDragLabel
                     dropGroup={
-                      dropScopeTarget && canLeaveGroup(activeTask)
-                        ? {
-                            label: getGroupLabel(dropScopeTarget.scope),
-                            isAllowed: dropScopeTarget.isAllowed,
-                          }
-                        : null
+                      dropGroupKey
+                        ? { label: getGroupLabel(dropGroupKey), isAllowed: true }
+                        : blockedGroupKey && canLeaveGroup(activeTask)
+                          ? { label: getGroupLabel(blockedGroupKey), isAllowed: false }
+                          : null
                     }
-                    targetIndent={targetIndent}
-                    originalIndent={originalIndentRef.current}
+                    targetIndent={dragTarget.depth}
+                    originalIndent={activeTask.depth}
                     targetParentName={targetParentName}
                   />
-                  <TaskItem
-                    task={activeTask}
-                    depth={0}
-                    ancestorIds={[]}
-                    isDragEnabled={false}
-                    isOverlay
-                  />
+                  <TaskItem task={activeTask} depth={0} isDragEnabled={false} isOverlay />
                 </div>
               ) : null}
             </DragOverlay>

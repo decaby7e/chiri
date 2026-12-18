@@ -1,3 +1,20 @@
+/* the dragged task's own row, drawn as the empty slot it will drop into */
+.task-drag-slot {
+  border-style: dashed !important;
+  border-color: var(--color-surface-300) !important;
+  background-color: color-mix(in srgb, var(--color-surface-200) 35%, transparent) !important;
+  box-shadow: none !important;
+}
+
+.dark .task-drag-slot {
+  border-color: var(--color-surface-600) !important;
+  background-color: color-mix(in srgb, var(--color-surface-800) 50%, transparent) !important;
+}
+
+.task-drag-slot > * {
+  visibility: hidden;
+}
+
 /* suppress all hover states while a drag is active (webkit doesn't respect overlay pointer-events) */
 html.is-dragging {
   cursor: grabbing !important;

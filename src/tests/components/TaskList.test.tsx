@@ -71,14 +71,11 @@ vi.mock('@tanstack/react-virtual', () => ({
 }));
 
 vi.mock('@dnd-kit/core', () => ({
-  closestCenter: vi.fn(),
   DndContext: ({ children }: { children: ReactNode }) => children,
   DragOverlay: ({ children }: { children: ReactNode }) => children,
-}));
-
-vi.mock('@dnd-kit/sortable', () => ({
-  SortableContext: ({ children }: { children: ReactNode }) => children,
-  verticalListSortingStrategy: {},
+  PointerSensor: class {},
+  useSensor: vi.fn(),
+  useSensors: () => [],
 }));
 
 vi.mock('$components/taskItem/TaskItem', () => ({
@@ -107,6 +104,7 @@ vi.mock('$context/settingsContext', () => ({
 
 vi.mock('$hooks/queries/useTasks', () => ({
   useCreateTask: () => ({ mutate: taskListMocks.createTask }),
+  useMoveTask: () => ({ mutate: vi.fn() }),
   useUpdateTask: () => ({ mutateAsync: vi.fn() }),
 }));
 
@@ -142,23 +140,6 @@ vi.mock('$hooks/queries/useVisibleTasks', () => ({
 
 vi.mock('$components/banners/RecentlyDeletedNoticeBanner', () => ({
   RecentlyDeletedNoticeBanner: () => <div data-testid="recently-deleted-notice" />,
-}));
-
-vi.mock('$hooks/ui/useSortableDrag', () => ({
-  truncateName: (name: string) => name,
-  useSortableDrag: ({ flattenedItems }: { flattenedItems: FlattenedTask[] }) => ({
-    activeItem: null,
-    targetIndent: 0,
-    targetParentName: null,
-    dropScopeTarget: null,
-    originalIndentRef: { current: 0 },
-    visibleItems: flattenedItems,
-    sensors: [],
-    handleDragStart: vi.fn(),
-    handleDragMove: vi.fn(),
-    handleDragEnd: vi.fn(),
-    handleDragCancel: vi.fn(),
-  }),
 }));
 
 vi.mock('$hooks/ui/useTaskListSelection', () => ({

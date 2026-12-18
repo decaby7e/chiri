@@ -1,4 +1,5 @@
 import { db } from '$lib/database';
+import type { TaskPlacement } from '$lib/dnd/taskListDrag';
 import { loggers } from '$lib/logger';
 import { dataStore } from '$lib/store';
 import { getSortedTasks } from '$lib/store/tasks';
@@ -76,7 +77,9 @@ const searchForInsertPosition = (
     if (item.parentUid === newParentUid) {
       const siblingIndex = sortedSiblings.findIndex((s) => s.id === item.id);
       if (siblingIndex !== -1) {
-        return isMovingDown ? siblingIndex + 1 : siblingIndex;
+        // moving up lands right before the item dropped over, so only that one is inserted
+        // before; a sibling found further up (e.g. at the end of a subtree) comes first
+        return isMovingDown || i < startIndex ? siblingIndex + 1 : siblingIndex;
       }
     } else if (item.uid === newParentUid) {
       return 0; // insert at beginning of parent's children
@@ -234,21 +237,12 @@ const applyUpdates = (tasks: Task[], updates: Map<string, TaskUpdate>): Task[] =
   });
 };
 
-export const reorderTasks = (
-  activeId: string,
-  overId: string,
-  flattenedItems: FlattenedTask[],
-  targetIndent?: number,
+/** saves a reordered task list, queueing removal of tasks that moved to another calendar */
+const saveReorderedTasks = (
+  computeReorder: (tasks: Task[], sortConfig: SortConfig) => Task[] | null,
 ): Task[] | null => {
   const data = dataStore.load();
-  const reorderedTasks = reorderTaskList(
-    data.tasks,
-    activeId,
-    overId,
-    flattenedItems,
-    data.ui.sortConfig,
-    targetIndent,
-  );
+  const reorderedTasks = computeReorder(data.tasks, data.ui.sortConfig);
 
   if (!reorderedTasks) return null;
 
@@ -283,6 +277,19 @@ export const reorderTasks = (
   });
   return reorderedTasks;
 };
+
+export const reorderTasks = (
+  activeId: string,
+  overId: string,
+  flattenedItems: FlattenedTask[],
+  targetIndent?: number,
+): Task[] | null =>
+  saveReorderedTasks((tasks, sortConfig) =>
+    reorderTaskList(tasks, activeId, overId, flattenedItems, sortConfig, targetIndent),
+  );
+
+export const moveTask = (activeId: string, placement: TaskPlacement): Task[] | null =>
+  saveReorderedTasks((tasks, sortConfig) => moveTaskInList(tasks, activeId, placement, sortConfig));
 
 export const reorderTaskList = (
   tasks: Task[],
@@ -344,6 +351,66 @@ export const reorderTaskList = (
     activeId,
     activeTask.uid,
     newParentUid,
+    inheritance,
+  );
+
+  return applyUpdates(tasks, updates);
+};
+
+const isSameOrDescendant = (tasks: Task[], uid: string, ancestorUid: string) => {
+  const parentByUid = new Map(tasks.map((task) => [task.uid, task.parentUid]));
+  const seen = new Set<string>();
+  let current: string | undefined = uid;
+  while (current && !seen.has(current)) {
+    if (current === ancestorUid) return true;
+    seen.add(current);
+    current = parentByUid.get(current);
+  }
+  return false;
+};
+
+/**
+ * moves a task to an explicit place in the task tree: under `parentUid`, right after its
+ * previous sibling or, without one, right before its next sibling. returns null when nothing
+ * would change or the placement is invalid (such as nesting a task inside itself)
+ */
+export const moveTaskInList = (
+  tasks: Task[],
+  activeId: string,
+  placement: TaskPlacement,
+  sortConfig?: SortConfig,
+): Task[] | null => {
+  const activeTask = tasks.find((t) => t.id === activeId);
+  if (!activeTask) return null;
+
+  const { parentUid, previousSiblingId, nextSiblingId } = placement;
+  if (parentUid && isSameOrDescendant(tasks, parentUid, activeTask.uid)) return null;
+  if (parentUid && !tasks.some((t) => t.uid === parentUid)) return null;
+
+  const siblings = tasks.filter((t) => t.parentUid === parentUid && t.id !== activeId);
+  const sortedSiblings = getSortedTasks(siblings, sortConfig);
+
+  const previousIndex = previousSiblingId
+    ? sortedSiblings.findIndex((t) => t.id === previousSiblingId)
+    : -1;
+  const nextIndex = nextSiblingId ? sortedSiblings.findIndex((t) => t.id === nextSiblingId) : -1;
+  const insertIndex = previousIndex !== -1 ? previousIndex + 1 : nextIndex !== -1 ? nextIndex : 0;
+
+  if (activeTask.parentUid === parentUid) {
+    const currentOrder = getSortedTasks([...siblings, activeTask], sortConfig);
+    if (currentOrder.findIndex((t) => t.id === activeId) === insertIndex) return null;
+  }
+
+  const newOrder = [...sortedSiblings];
+  newOrder.splice(insertIndex, 0, activeTask);
+
+  const inheritance = getCalendarInheritance(tasks, parentUid, activeTask);
+  const updates = buildSortOrderUpdates(
+    tasks,
+    newOrder,
+    activeId,
+    activeTask.uid,
+    parentUid,
     inheritance,
   );
 
