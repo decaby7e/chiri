@@ -10,11 +10,17 @@ import { parseMultiStatusXml } from '$lib/multistatus';
 import type { Calendar } from '$types/calendar';
 import { normalizeHexColor } from '$utils/color';
 
+const escapeXmlText = (value: string) =>
+  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// servers may use any namespace prefix (Nextcloud/SabreDAV send <d:propstat>)
 const checkPropertySuccess = (responseBody: string, propertyName: string) => {
-  const propstatMatches = responseBody.matchAll(/<propstat>([\s\S]*?)<\/propstat>/gi);
+  const propstatMatches = responseBody.matchAll(
+    /<(?:[\w.-]+:)?propstat(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?propstat>/gi,
+  );
   for (const match of propstatMatches) {
     const propstat = match[1];
-    const statusMatch = propstat.match(/<status>HTTP\/[\d.]+ (\d+)/i);
+    const statusMatch = propstat.match(/<(?:[\w.-]+:)?status(?:\s[^>]*)?>\s*HTTP\/[\d.]+ (\d+)/i);
     const status = statusMatch ? parseInt(statusMatch[1], 10) : 0;
     if (propstat.toLowerCase().includes(propertyName.toLowerCase())) {
       return status === 200;
@@ -217,6 +223,22 @@ export const fetchCalendars = async (
   return (await discoverCalendars(conn, accountId, enforceVapid, context)).calendars;
 };
 
+const MAX_CALENDAR_URL_ATTEMPTS = 5;
+
+// first try the plain slug, then -2 and -3, then a random tag so a server full of
+// old "projects-N" collections can't exhaust the attempts
+const calendarSlugCandidate = (slug: string, attempt: number) => {
+  if (attempt === 0) return slug;
+  if (attempt <= 2) return `${slug}-${attempt + 1}`;
+  return `${slug}-${Math.random().toString(36).slice(2, 8)}`;
+};
+
+// Nextcloud/SabreDAV answer 405 when the target already exists; RFC 4791 servers
+// may instead answer 403 with the DAV:resource-must-be-null precondition
+const isCalendarUrlTaken = (response: { status: number; body: string }) =>
+  response.status === 405 ||
+  (response.status === 403 && /resource-must-be-null/i.test(response.body));
+
 export const createCalendar = async (
   conn: Connection,
   accountId: string,
@@ -233,7 +255,7 @@ export const createCalendar = async (
   }
 
   const slug = slugifyCalendarName(displayName);
-  const calendarUrl = `${conn.calendarHome.replace(/\/$/, '')}/${slug}/`;
+  const calendarHomeBase = conn.calendarHome.replace(/\/$/, '');
 
   let colorProp = '';
   if (color) {
@@ -244,7 +266,7 @@ export const createCalendar = async (
 <c:mkcalendar xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   <d:set>
     <d:prop>
-      <d:displayname>${displayName}</d:displayname>
+      <d:displayname>${escapeXmlText(displayName)}</d:displayname>
       <c:supported-calendar-component-set>
         <c:comp name="VTODO"/>
       </c:supported-calendar-component-set>
@@ -253,11 +275,25 @@ export const createCalendar = async (
   </d:set>
 </c:mkcalendar>`;
 
-  const response = context
-    ? await mkcalendar(calendarUrl, conn.credentials, mkcalendarBody, context)
-    : await mkcalendar(calendarUrl, conn.credentials, mkcalendarBody);
+  // the URL is derived from the display name, so it can collide with an existing
+  // collection the user can't see in Chiri (an events-only calendar, or one in the
+  // server's trash bin). the display name stays the same; only the URL gets a suffix.
+  let calendarUrl = '';
+  for (let attempt = 0; attempt < MAX_CALENDAR_URL_ATTEMPTS; attempt++) {
+    calendarUrl = `${calendarHomeBase}/${calendarSlugCandidate(slug, attempt)}/`;
 
-  if (response.status !== 201 && response.status !== 200) {
+    const response = context
+      ? await mkcalendar(calendarUrl, conn.credentials, mkcalendarBody, context)
+      : await mkcalendar(calendarUrl, conn.credentials, mkcalendarBody);
+
+    if (response.status === 201 || response.status === 200) break;
+
+    const isLastAttempt = attempt === MAX_CALENDAR_URL_ATTEMPTS - 1;
+    if (isCalendarUrlTaken(response) && !isLastAttempt && !context?.signal?.aborted) {
+      log.warn(`Calendar URL ${calendarUrl} is already taken, retrying with a suffix`);
+      continue;
+    }
+
     log.error(`Failed to create calendar: HTTP ${response.status}`, response.body);
     throw new Error(`Failed to create calendar: HTTP ${response.status}`);
   }
@@ -343,7 +379,7 @@ export const updateCalendar = async (
 <propertyupdate xmlns="DAV:">
     <set>
         <prop>
-            <displayname>${updates.displayName}</displayname>
+            <displayname>${escapeXmlText(updates.displayName)}</displayname>
         </prop>
     </set>
 </propertyupdate>`;

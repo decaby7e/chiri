@@ -397,6 +397,52 @@ describe('createCalendar', () => {
     await expect(createCalendar(conn, 'acct', 'tasks')).rejects.toThrow(/HTTP 500/i);
   });
 
+  it('retries with a suffixed URL when the slug is already taken (405)', async () => {
+    vi.mocked(http.mkcalendar)
+      .mockResolvedValueOnce(httpOk(405, 'The resource you tried to create already exists'))
+      .mockResolvedValueOnce(httpOk(201));
+
+    const result = await createCalendar(conn, 'acct', 'Projects');
+
+    const urls = vi.mocked(http.mkcalendar).mock.calls.map((call) => call[0]);
+    expect(urls).toEqual([
+      'https://cal.example.com/calendars/alice/projects/',
+      'https://cal.example.com/calendars/alice/projects-2/',
+    ]);
+    expect(result.url).toBe('https://cal.example.com/calendars/alice/projects-2/');
+    expect(result.displayName).toBe('Projects');
+  });
+
+  it('retries on 403 resource-must-be-null', async () => {
+    vi.mocked(http.mkcalendar)
+      .mockResolvedValueOnce(httpOk(403, '<d:error><d:resource-must-be-null/></d:error>'))
+      .mockResolvedValueOnce(httpOk(201));
+
+    const result = await createCalendar(conn, 'acct', 'Projects');
+
+    expect(result.url).toBe('https://cal.example.com/calendars/alice/projects-2/');
+  });
+
+  it('does not retry on an unrelated 403', async () => {
+    vi.mocked(http.mkcalendar).mockResolvedValueOnce(httpOk(403, 'forbidden'));
+
+    await expect(createCalendar(conn, 'acct', 'Projects')).rejects.toThrow(/HTTP 403/);
+    expect(http.mkcalendar).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to a random suffix and gives up after five taken URLs', async () => {
+    vi.mocked(http.mkcalendar).mockResolvedValue(httpOk(405));
+
+    await expect(createCalendar(conn, 'acct', 'Projects')).rejects.toThrow(/HTTP 405/);
+
+    const urls = vi.mocked(http.mkcalendar).mock.calls.map((call) => call[0]);
+    expect(urls).toHaveLength(5);
+    expect(urls[2]).toBe('https://cal.example.com/calendars/alice/projects-3/');
+    expect(urls[3]).toMatch(/\/projects-[a-z0-9]+\/$/);
+    expect(new Set(urls).size).toBe(5);
+    vi.mocked(http.mkcalendar).mockReset();
+  });
+
   it('includes color in the MKCALENDAR body when provided', async () => {
     vi.mocked(http.mkcalendar).mockResolvedValueOnce(httpOk(201));
 
@@ -414,6 +460,16 @@ describe('createCalendar', () => {
 
     const body = vi.mocked(http.mkcalendar).mock.calls[0][2];
     expect(body).not.toContain('calendar-color');
+  });
+
+  it('escapes XML special characters in the display name', async () => {
+    vi.mocked(http.mkcalendar).mockResolvedValueOnce(httpOk(201));
+
+    const result = await createCalendar(conn, 'acct', 'R&D <2027>');
+
+    const body = vi.mocked(http.mkcalendar).mock.calls[0][2];
+    expect(body).toContain('<d:displayname>R&amp;D &lt;2027&gt;</d:displayname>');
+    expect(result.displayName).toBe('R&D <2027>');
   });
 
   it('requests VTODO as the only supported component', async () => {
@@ -501,6 +557,41 @@ describe('updateCalendar', () => {
 
     expect(result.success).toBe(false);
     expect(result.failedProperties).toContain('displayname');
+  });
+
+  it('accepts namespace-prefixed responses (Nextcloud/SabreDAV)', async () => {
+    vi.mocked(http.proppatch).mockResolvedValueOnce(
+      httpOk(
+        207,
+        `<?xml version="1.0"?>\n<d:multistatus xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns"><d:response><d:href>/remote.php/dav/calendars/alice/projects/</d:href><d:propstat><d:prop><d:displayname/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`,
+      ),
+    );
+
+    const result = await updateCalendar(conn, 'https://x.com/cal/', { displayName: 'Projects' });
+
+    expect(result).toEqual({ success: true, failedProperties: [] });
+  });
+
+  it('reports a namespace-prefixed non-200 propstat as failed', async () => {
+    vi.mocked(http.proppatch).mockResolvedValueOnce(
+      httpOk(
+        207,
+        `<d:multistatus xmlns:d="DAV:"><d:response><d:propstat><d:prop><d:displayname/></d:prop><d:status>HTTP/1.1 403 Forbidden</d:status></d:propstat></d:response></d:multistatus>`,
+      ),
+    );
+
+    const result = await updateCalendar(conn, 'https://x.com/cal/', { displayName: 'Projects' });
+
+    expect(result.failedProperties).toEqual(['displayname']);
+  });
+
+  it('escapes XML special characters in the new name', async () => {
+    vi.mocked(http.proppatch).mockResolvedValueOnce(httpOk(207, okPropstat('displayname')));
+
+    await updateCalendar(conn, 'https://x.com/cal/', { displayName: 'R&D <2027>' });
+
+    const body = vi.mocked(http.proppatch).mock.calls[0][2];
+    expect(body).toContain('<displayname>R&amp;D &lt;2027&gt;</displayname>');
   });
 
   it('reports a property as failed when status inside propstat is not 200', async () => {
