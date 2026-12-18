@@ -49,6 +49,7 @@ scrollToIndex.mockImplementation(() => {
 });
 
 vi.mock('@tanstack/react-virtual', () => ({
+  defaultRangeExtractor: vi.fn(),
   useVirtualizer: ({ count }: { count: number }) => ({
     getVirtualItems: () =>
       Array.from({ length: Math.min(count, 12) }, (_, index) => ({
@@ -106,6 +107,7 @@ vi.mock('$context/settingsContext', () => ({
 
 vi.mock('$hooks/queries/useTasks', () => ({
   useCreateTask: () => ({ mutate: taskListMocks.createTask }),
+  useUpdateTask: () => ({ mutateAsync: vi.fn() }),
 }));
 
 vi.mock('$hooks/queries/useUIState', () => ({
@@ -148,6 +150,7 @@ vi.mock('$hooks/ui/useSortableDrag', () => ({
     activeItem: null,
     targetIndent: 0,
     targetParentName: null,
+    dropScopeTarget: null,
     originalIndentRef: { current: 0 },
     visibleItems: flattenedItems,
     sensors: [],
