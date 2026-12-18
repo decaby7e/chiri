@@ -416,3 +416,39 @@ export const moveTaskInList = (
 
   return applyUpdates(tasks, updates);
 };
+
+/**
+ * the moves that take tasks out of their parents: each lands one level up, right after the
+ * parent it left. deeper tasks go first so a selected parent and child each leave their own
+ * parent, and later siblings go first so siblings keep their order once they're all out
+ */
+export const getRemoveFromParentMoves = (
+  tasks: Task[],
+  targetTasks: Task[],
+): { activeId: string; placement: TaskPlacement }[] => {
+  const tasksByUid = new Map(tasks.map((task) => [task.uid, task]));
+  const getDepth = (task: Task) => {
+    const seen = new Set<string>();
+    let depth = 0;
+    let parentUid = task.parentUid;
+    while (parentUid && !seen.has(parentUid)) {
+      seen.add(parentUid);
+      depth++;
+      parentUid = tasksByUid.get(parentUid)?.parentUid;
+    }
+    return depth;
+  };
+
+  return targetTasks
+    .filter((task) => task.parentUid)
+    .map((task) => ({ task, depth: getDepth(task) }))
+    .sort((a, b) => b.depth - a.depth || b.task.sortOrder - a.task.sortOrder)
+    .map(({ task }) => {
+      const parent = task.parentUid ? tasksByUid.get(task.parentUid) : undefined;
+      // a parent that's gone from the store leaves nothing to sit next to
+      const placement: TaskPlacement = parent
+        ? { parentUid: parent.parentUid, previousSiblingId: parent.id }
+        : { parentUid: undefined };
+      return { activeId: task.id, placement };
+    });
+};

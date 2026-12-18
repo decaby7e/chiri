@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SORT_CONFIG } from '$constants';
-import { moveTask, moveTaskInList, reorderTaskList, reorderTasks } from '$lib/store/reorder/tasks';
+import {
+  getRemoveFromParentMoves,
+  moveTask,
+  moveTaskInList,
+  reorderTaskList,
+  reorderTasks,
+} from '$lib/store/reorder/tasks';
 import type { FlattenedTask } from '$types/store/tasks';
 import type { Task } from '$types/task/model';
 import { flattenTasks } from '$utils/sortable';
@@ -289,5 +295,49 @@ describe('moveTaskInList', () => {
         pendingDeletions: [expect.objectContaining({ uid: child.uid, href: '/source/child.ics' })],
       }),
     );
+  });
+});
+
+describe('getRemoveFromParentMoves', () => {
+  // a > [a1 > [a1x], a2], b
+  const tasks = [
+    makeOrderedTask('a', 100),
+    makeOrderedTask('a1', 100, { parentUid: 'a-uid' }),
+    makeOrderedTask('a1x', 100, { parentUid: 'a1-uid' }),
+    makeOrderedTask('a2', 200, { parentUid: 'a-uid' }),
+    makeOrderedTask('b', 200),
+  ];
+  const byId = (id: string) => tasks.find((task) => task.id === id)!;
+  const removeFromParents = (ids: string[]) =>
+    getRemoveFromParentMoves(tasks, ids.map(byId)).reduce(
+      (current, { activeId, placement }) =>
+        moveTaskInList(current, activeId, placement, DEFAULT_SORT_CONFIG) ?? current,
+      tasks,
+    );
+  const outline = (result: Task[]) =>
+    flatten(result).map((task) => `${'  '.repeat(task.depth)}${task.id}`);
+
+  it('moves a subtask up a level, right after the parent it left', () => {
+    expect(getRemoveFromParentMoves(tasks, [byId('a1')])).toEqual([
+      { activeId: 'a1', placement: { parentUid: undefined, previousSiblingId: 'a' } },
+    ]);
+    expect(outline(removeFromParents(['a2']))).toEqual(['a', '  a1', '    a1x', 'a2', 'b']);
+    expect(outline(removeFromParents(['a1x']))).toEqual(['a', '  a1', '  a1x', '  a2', 'b']);
+  });
+
+  it('keeps siblings in order when several leave the same parent', () => {
+    expect(outline(removeFromParents(['a1', 'a2']))).toEqual(['a', 'a1', '  a1x', 'a2', 'b']);
+    expect(outline(removeFromParents(['a2', 'a1']))).toEqual(['a', 'a1', '  a1x', 'a2', 'b']);
+  });
+
+  it('lets a selected parent and child each leave their own parent', () => {
+    expect(outline(removeFromParents(['a1', 'a1x']))).toEqual(['a', '  a1x', '  a2', 'a1', 'b']);
+  });
+
+  it('skips top-level tasks and frees tasks whose parent is missing', () => {
+    const orphan = makeOrderedTask('orphan', 300, { parentUid: 'missing-uid' });
+    expect(getRemoveFromParentMoves([...tasks, orphan], [byId('b'), orphan])).toEqual([
+      { activeId: 'orphan', placement: { parentUid: undefined } },
+    ]);
   });
 });

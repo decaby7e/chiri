@@ -4,6 +4,7 @@ import ChevronRight from 'lucide-react/icons/chevron-right';
 import Edit2 from 'lucide-react/icons/edit-2';
 import Flag from 'lucide-react/icons/flag';
 import CalendarMove from 'lucide-react/icons/folder-sync';
+import ListIndentDecrease from 'lucide-react/icons/list-indent-decrease';
 import ListPlus from 'lucide-react/icons/list-plus';
 import RotateCcw from 'lucide-react/icons/rotate-ccw';
 import Share2 from 'lucide-react/icons/share-2';
@@ -19,9 +20,10 @@ import { MoveToCalendarModal } from '$components/modals/MoveToCalendar/MoveToCal
 import { PRIORITIES } from '$constants/priority';
 import { useSettingsStore } from '$context/settingsContext';
 import { useTaskSelection } from '$context/taskSelectionContext';
-import { useCreateTask, useTasks, useUpdateTask } from '$hooks/queries/useTasks';
+import { useCreateTask, useMoveTask, useTasks, useUpdateTask } from '$hooks/queries/useTasks';
 import { useSetSelectedTask } from '$hooks/queries/useUIState';
 import { useTaskBatchActions } from '$hooks/ui/useTaskBatchActions';
+import { getRemoveFromParentMoves } from '$lib/store/reorder/tasks';
 import { exportTaskAndChildren } from '$lib/store/tasks';
 import { buildStatusUpdates } from '$lib/task/status';
 import type { Priority, Status, Task } from '$types/task/model';
@@ -51,6 +53,7 @@ export const TaskItemContextMenu = ({
   const { data: tasks = [] } = useTasks();
   const { selectedTaskIds, clearSelection } = useTaskSelection();
   const updateTaskMutation = useUpdateTask();
+  const moveTaskMutation = useMoveTask();
   const createTaskMutation = useCreateTask('created', { selectCreatedTask: true });
   const setSelectedTaskMutation = useSetSelectedTask();
   const { syncStatusProgress } = useSettingsStore();
@@ -134,6 +137,14 @@ export const TaskItemContextMenu = ({
     const updates: Partial<Task> = { calendarId: target.id, accountId: target.accountId };
     if (task.parentUid) updates.parentUid = undefined;
     updateTaskMutation.mutate({ id: task.id, updates });
+  };
+
+  const hasNestedTargetTask = targetTasks.some((targetTask) => targetTask.parentUid);
+  const handleRemoveFromParent = () => {
+    setContextMenu(null);
+    for (const move of getRemoveFromParentMoves(tasks, targetTasks)) {
+      moveTaskMutation.mutate(move);
+    }
   };
 
   const handleChangePriority = (priority: Priority) => {
@@ -345,6 +356,16 @@ export const TaskItemContextMenu = ({
                   >
                     <ListPlus className="h-4 w-4" />
                     Add subtask
+                  </button>
+                </>
+              )}
+
+              {hasNestedTargetTask && (
+                <>
+                  <div className="border-surface-300 border-t dark:border-surface-700" />
+                  <button type="button" onClick={handleRemoveFromParent} className={menuItemClass}>
+                    <ListIndentDecrease className="h-4 w-4" />
+                    Remove from parent
                   </button>
                 </>
               )}

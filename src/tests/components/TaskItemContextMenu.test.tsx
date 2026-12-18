@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   handleDelete: vi.fn(),
   clearSelection: vi.fn(),
   setContextMenu: vi.fn(),
+  moveTask: vi.fn(),
 }));
 
 vi.mock('$components/FloatingLayerFrame', () => ({
@@ -44,6 +45,7 @@ vi.mock('$context/taskSelectionContext', () => ({
 
 vi.mock('$hooks/queries/useTasks', () => ({
   useCreateTask: () => ({ mutate: vi.fn() }),
+  useMoveTask: () => ({ mutate: mocks.moveTask }),
   useTasks: () => ({ data: mocks.currentTasks }),
   useUpdateTask: () => ({ mutate: vi.fn() }),
 }));
@@ -105,6 +107,7 @@ describe('TaskItemContextMenu selection scope', () => {
     mocks.handleDelete.mockReset();
     mocks.clearSelection.mockReset();
     mocks.setContextMenu.mockReset();
+    mocks.moveTask.mockReset();
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -135,5 +138,46 @@ describe('TaskItemContextMenu selection scope', () => {
     clickDelete();
 
     expect(mocks.handleDelete).toHaveBeenCalledOnce();
+  });
+  const findButton = (label: string) =>
+    Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === label,
+    );
+
+  it('offers removing a subtask from its parent, which moves it out right after the parent', () => {
+    mocks.currentTasks = [
+      makeTask({ id: 'parent', uid: 'parent-uid', title: 'Parent' }),
+      makeTask({ id: 'child', uid: 'child-uid', title: 'Child', parentUid: 'parent-uid' }),
+    ];
+    renderMenu(mocks.currentTasks[1]);
+
+    act(() => findButton('Remove from parent')?.click());
+
+    expect(mocks.moveTask).toHaveBeenCalledWith({
+      activeId: 'child',
+      placement: { parentUid: undefined, previousSiblingId: 'parent' },
+    });
+    expect(mocks.setContextMenu).toHaveBeenCalledWith(null);
+  });
+
+  it("doesn't offer removing a top-level task from a parent", () => {
+    renderMenu(mocks.currentTasks[0]);
+
+    expect(findButton('Remove from parent')).toBeUndefined();
+  });
+
+  it('removes only the nested tasks of a selection from their parents', () => {
+    mocks.currentTasks = [
+      makeTask({ id: 'parent', uid: 'parent-uid', title: 'Parent' }),
+      makeTask({ id: 'child', uid: 'child-uid', title: 'Child', parentUid: 'parent-uid' }),
+      makeTask({ id: 'other', uid: 'other-uid', title: 'Other' }),
+    ];
+    mocks.selectedTaskIds = ['child', 'other'];
+    renderMenu(mocks.currentTasks[2]);
+
+    act(() => findButton('Remove from parent')?.click());
+
+    expect(mocks.moveTask).toHaveBeenCalledTimes(1);
+    expect(mocks.moveTask).toHaveBeenCalledWith(expect.objectContaining({ activeId: 'child' }));
   });
 });
