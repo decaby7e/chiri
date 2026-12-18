@@ -181,3 +181,37 @@ export const groupTasks = <T extends Task>(
       defaultCollapsed: group.defaultCollapsed,
     }));
 };
+
+const DUE_DATE_DAY_GROUP_KEY = /^due-date:(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Due date a task takes when it is dropped into a due-date group. "No Due Date" clears it and a
+ * day group (Today, Tomorrow, a specific date) moves it to that day, keeping an existing time of
+ * day. Returns null for groups without a single date to move to, such as Overdue or Completed.
+ */
+export const getDueDateForGroup = (
+  groupKey: string,
+  task: Pick<Task, 'dueDate' | 'dueDateAllDay'>,
+): Pick<Task, 'dueDate' | 'dueDateAllDay'> | null => {
+  // the same shape the date picker's Clear writes
+  if (groupKey === 'due-date:none') return { dueDate: undefined, dueDateAllDay: false };
+
+  const match = DUE_DATE_DAY_GROUP_KEY.exec(groupKey);
+  if (!match) return null;
+  const [year, month, day] = match.slice(1).map(Number);
+  const dueDate = new Date(year, month - 1, day);
+  if (dueDate.getFullYear() !== year || dueDate.getMonth() !== month - 1) return null;
+
+  if (task.dueDate && !task.dueDateAllDay) {
+    const current = new Date(task.dueDate);
+    dueDate.setHours(
+      current.getHours(),
+      current.getMinutes(),
+      current.getSeconds(),
+      current.getMilliseconds(),
+    );
+    return { dueDate, dueDateAllDay: false };
+  }
+
+  return { dueDate, dueDateAllDay: true };
+};
