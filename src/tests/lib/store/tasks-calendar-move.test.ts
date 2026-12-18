@@ -87,6 +87,7 @@ import {
   replaceTasksFromSync,
   updateTask,
   updateTasks,
+  withDescendantCalendarMoves,
 } from '$lib/store/tasks';
 
 afterEach(() => {
@@ -523,6 +524,107 @@ describe('updateTask: calendar move detection', () => {
     const stored = dataStore.load().tasks.find((t) => t.id === 'task-1');
     expect(stored?.href).toBeUndefined();
     expect(stored?.calendarId).toBe('personal');
+  });
+});
+
+describe('calendar moves carry subtasks', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetSettingsState.mockReturnValue(mockSettingsState);
+  });
+
+  const tree = () => [
+    makeTask({
+      id: 'p',
+      uid: 'uid-p',
+      calendarId: 'personal',
+      accountId: 'a1',
+      href: '/personal/p.ics',
+    }),
+    makeTask({
+      id: 'c',
+      uid: 'uid-c',
+      parentUid: 'uid-p',
+      calendarId: 'personal',
+      accountId: 'a1',
+      href: '/personal/c.ics',
+    }),
+    makeTask({
+      id: 'g',
+      uid: 'uid-g',
+      parentUid: 'uid-c',
+      calendarId: 'personal',
+      accountId: 'a1',
+      href: '/personal/g.ics',
+    }),
+    makeTask({
+      id: 'other',
+      uid: 'uid-other',
+      calendarId: 'personal',
+      accountId: 'a1',
+      href: '/personal/o.ics',
+    }),
+  ];
+
+  it('updateTask moves children and grandchildren to the new calendar', () => {
+    seedStore(tree());
+
+    updateTask('p', { calendarId: 'work', accountId: 'a2' });
+
+    const byId = new Map(dataStore.load().tasks.map((task) => [task.id, task]));
+    for (const id of ['p', 'c', 'g']) {
+      expect(byId.get(id)).toMatchObject({ calendarId: 'work', accountId: 'a2', synced: false });
+      expect(byId.get(id)?.href).toBeUndefined();
+    }
+    expect(byId.get('c')?.parentUid).toBe('uid-p');
+    expect(byId.get('g')?.parentUid).toBe('uid-c');
+    expect(byId.get('other')).toMatchObject({ calendarId: 'personal', href: '/personal/o.ics' });
+    expect(
+      dataStore
+        .load()
+        .pendingDeletions.map((d) => d.uid)
+        .sort(),
+    ).toEqual(['uid-c', 'uid-g', 'uid-p']);
+    expect(mockUpdateTask).toHaveBeenCalledTimes(3);
+  });
+
+  it('updateTasks (multi-select) moves subtasks of selected tasks too', async () => {
+    seedStore(tree());
+
+    const updated = await updateTasks([
+      { id: 'p', updates: { calendarId: 'work', accountId: 'a2' } },
+    ]);
+
+    expect(updated.map((task) => task.id).sort()).toEqual(['c', 'g', 'p']);
+    expect(dataStore.load().tasks.find((task) => task.id === 'g')?.calendarId).toBe('work');
+  });
+
+  it('leaves subtasks in Recently Deleted where they are', () => {
+    const tasks = tree();
+    tasks[1] = { ...tasks[1], deletedAt: new Date() };
+
+    const result = withDescendantCalendarMoves(tasks, [
+      { id: 'p', updates: { calendarId: 'work' } },
+    ]);
+
+    expect(result.map((update) => update.id)).toEqual(['p']);
+  });
+
+  it('does not override an explicit calendar for a selected subtask', () => {
+    const result = withDescendantCalendarMoves(tree(), [
+      { id: 'p', updates: { calendarId: 'work' } },
+      { id: 'c', updates: { calendarId: 'home' } },
+    ]);
+
+    const byId = new Map(result.map((update) => [update.id, update.updates]));
+    expect(byId.get('c')?.calendarId).toBe('home');
+    expect(byId.get('g')?.calendarId).toBe('work');
+  });
+
+  it('does nothing extra when the calendar is unchanged', () => {
+    const result = withDescendantCalendarMoves(tree(), [{ id: 'p', updates: { title: 'x' } }]);
+
+    expect(result).toEqual([{ id: 'p', updates: { title: 'x' } }]);
   });
 });
 

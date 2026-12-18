@@ -554,10 +554,77 @@ const mergePendingDeletions = (
   ];
 };
 
-export const updateTasks = async (taskUpdates: TaskUpdate[]) => {
-  if (taskUpdates.length === 0) return [];
+/** breadth-first subtree walk; guards against parent cycles in synced data */
+const collectDescendants = (task: Task, childrenByParentUid: Map<string, Task[]>): Task[] => {
+  const visited = new Set<string>([task.uid]);
+  const descendants: Task[] = [];
+  const queue = [...(childrenByParentUid.get(task.uid) ?? [])];
+  while (queue.length > 0) {
+    const descendant = queue.shift() as Task;
+    if (visited.has(descendant.uid)) continue;
+    visited.add(descendant.uid);
+    descendants.push(descendant);
+    queue.push(...(childrenByParentUid.get(descendant.uid) ?? []));
+  }
+  return descendants;
+};
+
+/**
+ * subtasks live in their parent's calendar (RELATED-TO is only resolved within one
+ * collection), so moving a task to another calendar carries its whole subtree along.
+ * descendants already in Recently Deleted are left where they are
+ */
+export const withDescendantCalendarMoves = (
+  tasks: Task[],
+  taskUpdates: TaskUpdate[],
+): TaskUpdate[] => {
+  const tasksById = new Map(tasks.map((task) => [task.id, task]));
+  const childrenByParentUid = new Map<string, Task[]>();
+  for (const task of tasks) {
+    if (!task.parentUid || task.deletedAt) continue;
+    const siblings = childrenByParentUid.get(task.parentUid);
+    if (siblings) siblings.push(task);
+    else childrenByParentUid.set(task.parentUid, [task]);
+  }
+
+  const result = taskUpdates.map(({ id, updates }) => ({ id, updates }));
+  const indexById = new Map(result.map((update, index) => [update.id, index]));
+
+  for (const { id, updates } of taskUpdates) {
+    const task = tasksById.get(id);
+    if (!task || updates.calendarId === undefined || updates.calendarId === task.calendarId) {
+      continue;
+    }
+    const move: Partial<Task> = { calendarId: updates.calendarId };
+    if (updates.accountId !== undefined) move.accountId = updates.accountId;
+
+    for (const descendant of collectDescendants(task, childrenByParentUid)) {
+      const existingIndex = indexById.get(descendant.id);
+      if (existingIndex !== undefined) {
+        // an explicit calendar for this descendant (e.g. it was also selected) wins
+        const existing = result[existingIndex];
+        if (existing.updates.calendarId === undefined) {
+          existing.updates = { ...existing.updates, ...move };
+        }
+        continue;
+      }
+      const alreadyThere =
+        descendant.calendarId === move.calendarId &&
+        (move.accountId === undefined || descendant.accountId === move.accountId);
+      if (alreadyThere) continue;
+      indexById.set(descendant.id, result.length);
+      result.push({ id: descendant.id, updates: { ...move } });
+    }
+  }
+
+  return result;
+};
+
+export const updateTasks = async (requestedTaskUpdates: TaskUpdate[]) => {
+  if (requestedTaskUpdates.length === 0) return [];
 
   const data = dataStore.load();
+  const taskUpdates = withDescendantCalendarMoves(data.tasks, requestedTaskUpdates);
   const updatesById = new Map(taskUpdates.map(({ id, updates }) => [id, updates]));
   const updatedTasks: Task[] = [];
   const newPendingDeletions: typeof data.pendingDeletions = [];
@@ -639,61 +706,68 @@ export const updateTasks = async (taskUpdates: TaskUpdate[]) => {
 export const updateTask = (id: string, updates: Partial<Task>) => {
   const data = dataStore.load();
   let updatedTask: Task | undefined;
-
-  // when a synced task is moved to a different calendar, queue deletion from the
-  // old calendar URL and clear href/etag so the task is created fresh in the new
-  // calendar. CalDAV addresses tasks by URL, so a plain PUT to the old href just
-  // updates the task in the old calendar. the move never happens server-side
-  const existingTask = data.tasks.find((t) => t.id === id);
   let pendingDeletions = data.pendingDeletions;
-  if (
-    existingTask?.href &&
-    updates.calendarId !== undefined &&
-    updates.calendarId !== existingTask.calendarId
-  ) {
-    const deletedAt = new Date();
-    const deletion = {
-      uid: existingTask.uid,
-      href: existingTask.href,
-      accountId: existingTask.accountId,
-      calendarId: existingTask.calendarId,
-      etag: existingTask.etag,
-      deletedAt,
-    };
-    pendingDeletions = [...pendingDeletions, deletion];
-    db.addPendingDeletion(deletion).catch((e) =>
-      log.error('Failed to persist pending deletion for calendar move:', e),
-    );
-    updates = { ...updates, href: undefined, etag: undefined };
-  }
+  const updatedById = new Map<string, Task>();
+  const modifiedAt = new Date();
 
-  // set localOnly based on whether the target account is local or caldav
-  if (updates.accountId !== undefined && updates.accountId !== existingTask?.accountId) {
-    const targetAccount = data.accounts.find((a) => a.id === updates.accountId);
-    if (targetAccount) {
-      updates = { ...updates, localOnly: !targetAccount.caldav, synced: false };
-    }
-  }
+  for (const { id: taskId, updates: requestedUpdates } of withDescendantCalendarMoves(data.tasks, [
+    { id, updates },
+  ])) {
+    const existingTask = data.tasks.find((t) => t.id === taskId);
+    if (!existingTask) continue;
+    let taskUpdates = requestedUpdates;
 
-  const tasks = data.tasks.map((task) => {
-    if (task.id === id) {
-      updatedTask = {
-        ...task,
-        ...updates,
-        // only update modifiedAt if not provided in updates (local changes)
-        modifiedAt: updates.modifiedAt !== undefined ? updates.modifiedAt : new Date(),
-        // only mark as unsynced if synced is not explicitly set in updates
-        synced: updates.synced !== undefined ? updates.synced : false,
+    // when a synced task is moved to a different calendar, queue deletion from the
+    // old calendar URL and clear href/etag so the task is created fresh in the new
+    // calendar. CalDAV addresses tasks by URL, so a plain PUT to the old href just
+    // updates the task in the old calendar. the move never happens server-side
+    if (
+      existingTask.href &&
+      taskUpdates.calendarId !== undefined &&
+      taskUpdates.calendarId !== existingTask.calendarId
+    ) {
+      const deletion = {
+        uid: existingTask.uid,
+        href: existingTask.href,
+        accountId: existingTask.accountId,
+        calendarId: existingTask.calendarId,
+        etag: existingTask.etag,
+        deletedAt: new Date(),
       };
-      return updatedTask;
+      pendingDeletions = [...pendingDeletions, deletion];
+      db.addPendingDeletion(deletion).catch((e) =>
+        log.error('Failed to persist pending deletion for calendar move:', e),
+      );
+      taskUpdates = { ...taskUpdates, href: undefined, etag: undefined };
     }
-    return task;
-  });
 
-  if (updatedTask) {
-    db.updateTask(id, updatedTask).catch((e) => log.error('Failed to persist task update:', e));
+    // set localOnly based on whether the target account is local or caldav
+    if (taskUpdates.accountId !== undefined && taskUpdates.accountId !== existingTask.accountId) {
+      const targetAccount = data.accounts.find((a) => a.id === taskUpdates.accountId);
+      if (targetAccount) {
+        taskUpdates = { ...taskUpdates, localOnly: !targetAccount.caldav, synced: false };
+      }
+    }
+
+    const nextTask: Task = {
+      ...existingTask,
+      ...taskUpdates,
+      // only update modifiedAt if not provided in updates (local changes)
+      modifiedAt: taskUpdates.modifiedAt !== undefined ? taskUpdates.modifiedAt : modifiedAt,
+      // only mark as unsynced if synced is not explicitly set in updates
+      synced: taskUpdates.synced !== undefined ? taskUpdates.synced : false,
+    };
+    updatedById.set(taskId, nextTask);
+    if (taskId === id) updatedTask = nextTask;
   }
 
+  if (!updatedTask) return undefined;
+
+  for (const [taskId, task] of updatedById) {
+    db.updateTask(taskId, task).catch((e) => log.error('Failed to persist task update:', e));
+  }
+
+  const tasks = data.tasks.map((task) => updatedById.get(task.id) ?? task);
   dataStore.save({ ...data, tasks, pendingDeletions });
   return updatedTask;
 };
