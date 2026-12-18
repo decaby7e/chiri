@@ -240,17 +240,38 @@ export const getAllDescendants = (parentUid: string, filter: ChildTaskFilter = '
   return getDescendants(parentUid);
 };
 
-const getMaxSortOrder = (tasks: Task[], now: Date) => {
-  if (tasks.length === 0) return toAppleEpoch(now.getTime()) - 1;
-  return tasks.reduce((max, task) => Math.max(max, task.sortOrder), Number.NEGATIVE_INFINITY);
+interface SortOrderBounds {
+  min: number;
+  max: number;
+}
+
+const getSortOrderBounds = (tasks: Task[], now: Date): SortOrderBounds => {
+  if (tasks.length === 0) {
+    const seed = toAppleEpoch(now.getTime()) - 1;
+    return { min: seed, max: seed };
+  }
+  return tasks.reduce(
+    (bounds, task) => ({
+      min: Math.min(bounds.min, task.sortOrder),
+      max: Math.max(bounds.max, task.sortOrder),
+    }),
+    { min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY },
+  );
 };
+
+/**
+ * new top-level tasks without a due date go to the top of the list (and so the top of
+ * the "No Due Date" section); everything else is appended to the bottom
+ */
+const shouldPlaceNewTaskAtTop = (task: Task, taskData: Partial<Task>) =>
+  taskData.sortOrder === undefined && !task.parentUid && task.dueDate === undefined;
 
 const buildTask = (
   taskData: Partial<Task>,
   options: TaskCreationOptions,
   data: ReturnType<typeof dataStore.load>,
   now: Date,
-  maxSortOrder: number,
+  sortOrderBounds: SortOrderBounds,
   onBeforePublish?: (task: Task) => void,
 ) => {
   const filterTaskDefaults = getActiveFilterTaskDefaults(data, options);
@@ -329,7 +350,7 @@ const buildTask = (
       settingsStore.getState().syncStatusProgress,
     ),
     priority: taskPriority,
-    sortOrder: maxSortOrder + 1,
+    sortOrder: sortOrderBounds.max + 1,
     accountId: accountId ?? '',
     calendarId: calendarId ?? taskData.calendarId ?? data.ui.activeCalendarId ?? '',
     synced: false,
@@ -352,6 +373,10 @@ const buildTask = (
         : undefined),
   } satisfies Task;
 
+  if (shouldPlaceNewTaskAtTop(task, taskData)) {
+    task.sortOrder = sortOrderBounds.min - 1;
+  }
+
   onBeforePublish?.(task);
 
   return task;
@@ -371,7 +396,7 @@ export const createTask = (
     options,
     data,
     now,
-    getMaxSortOrder(data.tasks, now),
+    getSortOrderBounds(data.tasks, now),
     onBeforePublish,
   );
 
@@ -421,14 +446,26 @@ export const createTasks = async (
   const data = dataStore.load();
   const { selectCreatedTask = false } = options;
   const now = new Date();
-  let maxSortOrder = getMaxSortOrder(data.tasks, now);
+  const initialBounds = getSortOrderBounds(data.tasks, now);
+  let maxSortOrder = initialBounds.max;
+  const topTasks: Task[] = [];
 
   const tasks = taskDataList.map((taskData) => {
-    const task = buildTask(taskData, options, data, now, maxSortOrder);
-    if (typeof task.sortOrder === 'number') {
+    const task = buildTask(taskData, options, data, now, {
+      min: initialBounds.min,
+      max: maxSortOrder,
+    });
+    if (shouldPlaceNewTaskAtTop(task, taskData)) {
+      topTasks.push(task);
+    } else if (typeof task.sortOrder === 'number') {
       maxSortOrder = Math.max(maxSortOrder, task.sortOrder);
     }
     return task;
+  });
+
+  // keep a batch's own order when several tasks land at the top
+  topTasks.forEach((task, index) => {
+    task.sortOrder = initialBounds.min - topTasks.length + index;
   });
 
   if (dataStore.getIsInitialized()) {

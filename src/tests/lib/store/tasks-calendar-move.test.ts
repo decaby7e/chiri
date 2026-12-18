@@ -870,3 +870,45 @@ describe('createTask: default start/due times', () => {
     expect(task.startDate?.getMinutes()).toBe(0);
   });
 });
+
+describe('createTask: placement of new tasks', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetSettingsState.mockReturnValue(mockSettingsState);
+    seedStore([
+      makeTask({ id: 'a', uid: 'a', sortOrder: 100, dueDate: undefined }),
+      makeTask({ id: 'b', uid: 'b', sortOrder: 200, dueDate: undefined }),
+    ]);
+  });
+
+  it('puts a new task without a due date at the top', () => {
+    const task = createTask({ title: 'Undated' });
+    expect(task.sortOrder).toBe(99);
+  });
+
+  it('still appends a new task with a due date to the bottom', () => {
+    const task = createTask({ title: 'Dated', dueDate: new Date(2026, 11, 20) });
+    expect(task.sortOrder).toBe(201);
+  });
+
+  it('still appends a new subtask to the bottom', () => {
+    const task = createTask({ title: 'Child', parentUid: 'a' });
+    expect(task.sortOrder).toBe(201);
+  });
+
+  it('respects an explicit sort order', () => {
+    const task = createTask({ title: 'Explicit', sortOrder: 150 });
+    expect(task.sortOrder).toBe(150);
+  });
+
+  it('keeps batch order when several undated tasks land at the top', async () => {
+    const [first, second, dated] = await createTasks([
+      { title: 'First' },
+      { title: 'Second' },
+      { title: 'Dated', dueDate: new Date(2026, 11, 20) },
+    ]);
+    expect(first.sortOrder).toBe(98);
+    expect(second.sortOrder).toBe(99);
+    expect(dated.sortOrder).toBe(201);
+  });
+});
