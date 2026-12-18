@@ -88,7 +88,13 @@ pub fn detect_install_type() -> InstallType {
 #[tauri::command]
 pub fn should_disable_updates() -> bool {
     let install_type = detect_install_type();
-    install_type.has_external_updates()
+    install_type.has_external_updates() || is_custom_build()
+}
+
+/// local builds versioned like `1.0.0-custom` sort below the matching upstream
+/// release in semver, so the updater would otherwise replace them with upstream
+fn is_custom_build() -> bool {
+    env!("CARGO_PKG_VERSION").contains("custom")
 }
 
 /// Tauri command to get the installation type as a string
