@@ -24,6 +24,7 @@ import { ModalStateProvider } from '$providers/ModalStateProvider';
 import { NotificationProvider } from '$providers/NotificationProvider';
 import { SettingsProvider } from '$providers/SettingsProvider';
 import { SyncProvider } from '$providers/SyncProvider';
+import { TaskGroupCollapseProvider } from '$providers/TaskGroupCollapseProvider';
 import { TaskHighlightProvider } from '$providers/TaskHighlightProvider';
 import { TaskSelectionProvider } from '$providers/TaskSelectionProvider';
 import { ToastProvider } from '$providers/ToastProvider';
@@ -62,10 +63,12 @@ const renderApp = () => {
                   <ModalStateProvider>
                     <ConfirmDialogProvider>
                       <TaskSelectionProvider>
-                        <TaskHighlightProvider>
-                          <ToastProvider />
-                          <App />
-                        </TaskHighlightProvider>
+                        <TaskGroupCollapseProvider>
+                          <TaskHighlightProvider>
+                            <ToastProvider />
+                            <App />
+                          </TaskHighlightProvider>
+                        </TaskGroupCollapseProvider>
                       </TaskSelectionProvider>
                     </ConfirmDialogProvider>
                   </ModalStateProvider>

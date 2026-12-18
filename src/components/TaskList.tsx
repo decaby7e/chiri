@@ -21,6 +21,7 @@ import { TaskQuickAddInput } from '$components/TaskQuickAddInput';
 import { TaskItem } from '$components/taskItem/TaskItem';
 import { DEFAULT_SORT_CONFIG, DEFAULT_TASK_GROUP_CONFIG } from '$constants';
 import { useSettingsStore } from '$context/settingsContext';
+import { useTaskGroupCollapse } from '$context/taskGroupCollapseContext';
 import { useTaskHighlight } from '$context/taskHighlightContext';
 import { useCreateTask } from '$hooks/queries/useTasks';
 import { useUIState } from '$hooks/queries/useUIState';
@@ -110,19 +111,11 @@ export const TaskList = () => {
   const visibleTaskGroups = useVisibleTaskGroups();
   const taskListRef = useRef<HTMLDivElement>(null);
   const taskVirtualContentRef = useRef<HTMLDivElement>(null);
-  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<ReadonlySet<string>>(new Set());
-  const initializedDefaultGroupKeys = useRef(new Set<string>());
+  const { collapsedGroupKeys, toggleGroupCollapsed, applyDefaultCollapsedGroups } =
+    useTaskGroupCollapse();
   useEffect(() => {
-    const defaults = visibleTaskGroups
-      .filter(
-        (group) => group.defaultCollapsed && !initializedDefaultGroupKeys.current.has(group.key),
-      )
-      .map((group) => group.key);
-    if (defaults.length === 0) return;
-
-    for (const key of defaults) initializedDefaultGroupKeys.current.add(key);
-    setCollapsedGroupKeys((keys) => new Set([...keys, ...defaults]));
-  }, [visibleTaskGroups]);
+    applyDefaultCollapsedGroups(visibleTaskGroups);
+  }, [applyDefaultCollapsedGroups, visibleTaskGroups]);
   const displayedTaskGroups = useMemo(
     () => visibleTaskGroups.filter((group) => !collapsedGroupKeys.has(group.key)),
     [collapsedGroupKeys, visibleTaskGroups],
@@ -442,14 +435,7 @@ export const TaskList = () => {
                           <TaskGroupHeader
                             group={row.group}
                             isCollapsed={row.isCollapsed}
-                            onToggleCollapsed={() =>
-                              setCollapsedGroupKeys((keys) => {
-                                const next = new Set(keys);
-                                if (next.has(row.group.key)) next.delete(row.group.key);
-                                else next.add(row.group.key);
-                                return next;
-                              })
-                            }
+                            onToggleCollapsed={() => toggleGroupCollapsed(row.group.key)}
                           />
                         </div>
                       ) : (

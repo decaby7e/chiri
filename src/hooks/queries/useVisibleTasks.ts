@@ -24,22 +24,13 @@ interface VisibleTasksOptions {
 
 export type VisibleTaskGroup = TaskGroup<FlattenedTask>;
 
-export const getVisibleTaskGroups = ({
-  activeView,
-  filteredTasks,
-  showCompletedTasks,
-  moveCompletedTasksToBottom,
-  sortConfig,
-  taskGroupConfig = DEFAULT_TASK_GROUP_CONFIG,
-  activeCalendarId,
-  calendarNames,
-}: VisibleTasksOptions) => {
-  const visibleTaskUids = new Set(filteredTasks.map((task) => task.uid));
-  const topLevelTasks = filteredTasks.filter(
-    (task) => !task.parentUid || !visibleTaskUids.has(task.parentUid),
-  );
-  const sortedTopLevel = sortTasks(topLevelTasks, sortConfig, moveCompletedTasksToBottom);
-
+/**
+ * returns a lookup of the child tasks shown under a parent in the given view
+ */
+export const createVisibleChildTaskGetter = (
+  activeView: UIState['activeView'],
+  showCompletedTasks: boolean,
+) => {
   // build a children index once (O(n)) instead of scanning the whole task array
   // via getChildTasks for every top-level task (O(n^2)) on each render
   const childFilter = activeView === 'recently-deleted' ? 'deleted' : 'active';
@@ -63,13 +54,32 @@ export const getVisibleTaskGroups = ({
     }
   }
 
-  const getFilteredChildTasks = (parentUid: string) => {
+  return (parentUid: string) => {
     const children = childrenByParent.get(parentUid) ?? [];
     if (!showCompletedTasks) {
       return children.filter((task) => task.status !== 'completed' && task.status !== 'cancelled');
     }
     return children;
   };
+};
+
+export const getVisibleTaskGroups = ({
+  activeView,
+  filteredTasks,
+  showCompletedTasks,
+  moveCompletedTasksToBottom,
+  sortConfig,
+  taskGroupConfig = DEFAULT_TASK_GROUP_CONFIG,
+  activeCalendarId,
+  calendarNames,
+}: VisibleTasksOptions) => {
+  const visibleTaskUids = new Set(filteredTasks.map((task) => task.uid));
+  const topLevelTasks = filteredTasks.filter(
+    (task) => !task.parentUid || !visibleTaskUids.has(task.parentUid),
+  );
+  const sortedTopLevel = sortTasks(topLevelTasks, sortConfig, moveCompletedTasksToBottom);
+
+  const getFilteredChildTasks = createVisibleChildTaskGetter(activeView, showCompletedTasks);
 
   const effectiveTaskGroupConfig = getEffectiveTaskGroupConfig(taskGroupConfig, activeCalendarId);
 
