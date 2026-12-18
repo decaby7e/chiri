@@ -182,8 +182,8 @@ export const NavigationSettings = () => {
           <div className="min-w-0">
             <p className="text-sm text-surface-700 dark:text-surface-300">Flatten single account</p>
             <p className="text-surface-500 text-xs dark:text-surface-400">
-              With only one account, list its calendars directly under Accounts without the account
-              header
+              With only one account, show its name in place of Accounts and list its calendars
+              directly underneath
             </p>
           </div>
           <input

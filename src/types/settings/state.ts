@@ -76,7 +76,7 @@ export interface SettingsState {
   showFiltersSection: boolean;
   showTagsSection: boolean;
   showSidebarTaskCounts: boolean;
-  /** list a lone CalDAV account's calendars directly under Accounts, without the account header */
+  /** show a lone CalDAV account's name as the section header and list its calendars directly under it */
   flattenSingleAccount: boolean;
   sidebarSectionOrder: SidebarSectionKey[];
   defaultLaunchView: DefaultLaunchView;

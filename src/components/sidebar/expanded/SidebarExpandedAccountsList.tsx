@@ -11,6 +11,7 @@ import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import ArrowUpDown from 'lucide-react/icons/arrow-up-down';
 import MoreVertical from 'lucide-react/icons/more-vertical';
 import Plus from 'lucide-react/icons/plus';
+import User from 'lucide-react/icons/user';
 import Users from 'lucide-react/icons/users';
 import { type MouseEvent, useCallback, useRef, useState } from 'react';
 import { SidebarExpandedAccountItem } from '$components/sidebar/expanded/SidebarExpandedAccountItem';
@@ -177,8 +178,8 @@ export const SidebarExpandedAccountsList = ({
   return (
     <div className="relative">
       <SidebarExpandedSectionHeader
-        label="Accounts"
-        icon={Users}
+        label={flattenedAccount ? flattenedAccount.name : 'Accounts'}
+        icon={flattenedAccount ? User : Users}
         collapsed={accountsSectionCollapsed}
         onToggle={onToggleAccountsSection}
         onContextMenu={(e) =>
@@ -227,7 +228,7 @@ export const SidebarExpandedAccountsList = ({
             </Tooltip>
 
             {flattenedAccount && (
-              <Tooltip content={`${flattenedAccount.name} menu`} position="top">
+              <Tooltip content="Account menu" position="top">
                 <button
                   type="button"
                   aria-label={`${flattenedAccount.name} account menu`}

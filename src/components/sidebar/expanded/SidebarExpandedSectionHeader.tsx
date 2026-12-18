@@ -34,7 +34,10 @@ export const SidebarExpandedSectionHeader = ({
       className={`flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg pl-3 ${actionsInsetClassName} text-left outline-hidden transition-colors hover:bg-surface-200 focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-inset dark:hover:bg-surface-700`}
     >
       <Icon className="h-4 w-4 shrink-0 text-surface-500 dark:text-surface-400" />
-      <span className="truncate font-semibold text-sm text-surface-500 dark:text-surface-400">
+      <span
+        title={label}
+        className="truncate font-semibold text-sm text-surface-500 dark:text-surface-400"
+      >
         {label}
       </span>
       {labelAdornment}
