@@ -1,13 +1,10 @@
 import Download from 'lucide-react/icons/download';
-import Import from 'lucide-react/icons/import';
 import Settings from 'lucide-react/icons/settings';
 
 interface SidebarFooterProps {
   updateAvailable?: boolean;
   onUpdateClick?: () => void;
-  onOpenImport?: () => void;
   onOpenSettings?: () => void;
-  importShortcut?: string;
   settingsShortcut?: string;
   isAnyModalOpen: boolean;
 }
@@ -15,9 +12,7 @@ interface SidebarFooterProps {
 export const SidebarExpandedFooter = ({
   updateAvailable,
   onUpdateClick,
-  onOpenImport,
   onOpenSettings,
-  importShortcut,
   settingsShortcut,
   isAnyModalOpen,
 }: SidebarFooterProps) => {
@@ -50,19 +45,6 @@ export const SidebarExpandedFooter = ({
         </div>
       </div>
       <div className="flex flex-col gap-1">
-        <button
-          type="button"
-          onClick={() => onOpenImport?.()}
-          className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-surface-600 dark:text-surface-400 ${!isAnyModalOpen ? 'hover:bg-surface-200 dark:hover:bg-surface-700' : ''} outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-inset`}
-        >
-          <Import className="h-4 w-4" />
-          Import tasks...
-          {importShortcut && (
-            <span className="ml-auto text-surface-500 text-xs dark:text-surface-400">
-              {importShortcut}
-            </span>
-          )}
-        </button>
         <button
           type="button"
           onClick={() => onOpenSettings?.()}

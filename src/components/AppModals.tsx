@@ -101,6 +101,7 @@ export const AppModals = ({
   } = modals;
   const {
     closeSettings,
+    openImport,
     openAccount,
     closeAccount,
     closeCreateCalendar,
@@ -163,6 +164,11 @@ export const AppModals = ({
           onAddAccount={() => openAccountAboveModal()}
           onEditAccount={openAccountAboveModal}
           onRunOnboarding={onRunOnboarding}
+          onImportTasks={() => {
+            // both modals share the same layer, so hand off instead of stacking
+            closeSettings();
+            openImport();
+          }}
           initialCategory={settingsInitialTab.category}
           initialSubtab={settingsInitialTab.subtab}
         />

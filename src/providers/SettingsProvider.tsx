@@ -228,6 +228,10 @@ export const SettingsProvider = ({ children }: { children: ReactNode }) => {
     (show: boolean) => settingsStore.setShowSidebarTaskCounts(show),
     [],
   );
+  const setFlattenSingleAccount = useCallback(
+    (flatten: boolean) => settingsStore.setFlattenSingleAccount(flatten),
+    [],
+  );
   const setSidebarSectionOrder = useCallback(
     (order: SidebarSectionKey[]) => settingsStore.setSidebarSectionOrder(order),
     [],
@@ -465,6 +469,7 @@ export const SettingsProvider = ({ children }: { children: ReactNode }) => {
     setShowFiltersSection,
     setShowTagsSection,
     setShowSidebarTaskCounts,
+    setFlattenSingleAccount,
     setSidebarSectionOrder,
     setDefaultLaunchView,
     setEnableSystemTray,

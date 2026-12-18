@@ -7,6 +7,10 @@ interface SidebarSectionHeaderProps {
   icon: LucideIcon;
   collapsed: boolean;
   actions: ReactNode;
+  /** rendered right after the label, e.g. a status indicator */
+  labelAdornment?: ReactNode;
+  /** right padding reserved for the absolutely positioned actions */
+  actionsInsetClassName?: string;
   onToggle: () => void;
   onContextMenu?: (e: MouseEvent) => void;
 }
@@ -16,6 +20,8 @@ export const SidebarExpandedSectionHeader = ({
   icon: Icon,
   collapsed,
   actions,
+  labelAdornment,
+  actionsInsetClassName = 'pr-19',
   onToggle,
   onContextMenu,
 }: SidebarSectionHeaderProps) => (
@@ -25,12 +31,13 @@ export const SidebarExpandedSectionHeader = ({
       onClick={onToggle}
       onContextMenu={onContextMenu}
       aria-expanded={!collapsed}
-      className="flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg pr-19 pl-3 text-left outline-hidden transition-colors hover:bg-surface-200 focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-inset dark:hover:bg-surface-700"
+      className={`flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg pl-3 ${actionsInsetClassName} text-left outline-hidden transition-colors hover:bg-surface-200 focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-inset dark:hover:bg-surface-700`}
     >
       <Icon className="h-4 w-4 shrink-0 text-surface-500 dark:text-surface-400" />
       <span className="truncate font-semibold text-sm text-surface-500 dark:text-surface-400">
         {label}
       </span>
+      {labelAdornment}
       <ChevronDown
         className={`ml-auto h-4 w-4 shrink-0 text-surface-500 motion-safe:transition-transform motion-safe:duration-200 dark:text-surface-400 ${collapsed ? '-rotate-90' : 'rotate-0'}`}
       />

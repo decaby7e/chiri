@@ -72,6 +72,7 @@ export const importSettings = (json: string, defaultState: SettingsState): Setti
       'showFiltersSection',
       'showTagsSection',
       'showSidebarTaskCounts',
+      'flattenSingleAccount',
       'defaultLaunchView',
       'enableSystemTray',
       'systemTrayAppliedValue',

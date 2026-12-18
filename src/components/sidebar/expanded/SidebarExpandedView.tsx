@@ -16,9 +16,7 @@ interface SidebarExpandedNavigationProps {
 interface SidebarExpandedFooterProps {
   updateAvailable?: boolean;
   onUpdateClick?: () => void;
-  onOpenImport?: () => void;
   onOpenSettings?: () => void;
-  importShortcut?: string;
   settingsShortcut?: string;
   isAnyModalOpen: boolean;
 }

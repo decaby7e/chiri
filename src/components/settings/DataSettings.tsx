@@ -4,6 +4,7 @@ import Check from 'lucide-react/icons/check';
 import Copy from 'lucide-react/icons/copy';
 import Download from 'lucide-react/icons/download';
 import FolderOpen from 'lucide-react/icons/folder-open';
+import Import from 'lucide-react/icons/import';
 import RotateCcw from 'lucide-react/icons/rotate-ccw';
 import Upload from 'lucide-react/icons/upload';
 import { useEffect, useRef, useState } from 'react';
@@ -17,9 +18,10 @@ import { exportSettingsToFile, importSettingsFromFile } from '$utils/settings';
 interface DataSettingsProps {
   onClose: () => void;
   onRunOnboarding: () => void;
+  onImportTasks: () => void;
 }
 
-export const DataSettings = ({ onClose, onRunOnboarding }: DataSettingsProps) => {
+export const DataSettings = ({ onClose, onRunOnboarding, onImportTasks }: DataSettingsProps) => {
   const { exportSettings, importSettings, resetSettings } = useSettingsStore();
   const { confirm, close } = useConfirmDialog();
   const { deleteLocalDatabase } = useDatabaseDeletion();
@@ -162,6 +164,27 @@ export const DataSettings = ({ onClose, onRunOnboarding }: DataSettingsProps) =>
           <p className="text-surface-500 text-xs dark:text-surface-500">
             Account credentials and task data are not included.
           </p>
+        </div>
+      </div>
+
+      <h4 className="font-semibold text-sm text-surface-700 dark:text-surface-300">Tasks</h4>
+
+      <div className="overflow-hidden rounded-lg border border-surface-300 bg-white dark:border-surface-700 dark:bg-surface-800">
+        <div className="flex items-center justify-between gap-4 p-4">
+          <div className="min-w-0">
+            <p className="text-sm text-surface-700 dark:text-surface-300">Import tasks</p>
+            <p className="text-surface-500 text-xs dark:text-surface-400">
+              Add tasks from .ics, .ical, .json, or Tasks.org backup files
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onImportTasks}
+            className="flex shrink-0 items-center gap-2 rounded-lg bg-surface-100 px-3 py-1.5 text-sm text-surface-700 outline-hidden transition-colors hover:bg-surface-200 focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-inset dark:bg-surface-700 dark:text-surface-300 dark:hover:bg-surface-600"
+          >
+            <Import className="h-4 w-4" />
+            Import...
+          </button>
         </div>
       </div>
 
