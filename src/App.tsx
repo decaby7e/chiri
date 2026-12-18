@@ -125,7 +125,6 @@ const App = () => {
       lastSyncSource={lastSyncSource}
       lastSyncTime={lastSyncTime}
       onEditorResizeStart={handleEditorResizeStart}
-      onOpenImport={openImport}
       onOpenNotificationSettings={() => {
         openSettings({ category: 'app', subtab: 'notifications' });
       }}

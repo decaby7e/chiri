@@ -31,7 +31,6 @@ import { formatShortcut, getModifierJoiner } from '$utils/keyboard';
 
 interface SidebarProps {
   onOpenSettings?: () => void;
-  onOpenImport?: () => void;
   isCollapsed: boolean;
   width: number;
   onToggleCollapse: () => void;
@@ -49,7 +48,6 @@ const getSidebarShortcutHint = (shortcuts: KeyboardShortcut[], id: string) => {
 
 export const Sidebar = ({
   onOpenSettings,
-  onOpenImport,
   isCollapsed,
   width,
   onToggleCollapse,
@@ -155,7 +153,6 @@ export const Sidebar = ({
   });
 
   const settingsShortcut = getSidebarShortcutHint(keyboardShortcuts, 'settings');
-  const importShortcut = getSidebarShortcutHint(keyboardShortcuts, 'import-tasks');
 
   const { isResizing, resizeHandleRef, handleResizeStart } = useSidebarResize(onWidthChange);
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -326,9 +323,7 @@ export const Sidebar = ({
             footer={{
               updateAvailable,
               onUpdateClick,
-              onOpenImport,
               onOpenSettings,
-              importShortcut,
               settingsShortcut,
               isAnyModalOpen,
             }}
@@ -372,9 +367,7 @@ export const Sidebar = ({
             }}
             footer={{
               updateAvailable,
-              importShortcut,
               settingsShortcut,
-              onOpenImport,
               onOpenSettings,
               onUpdateClick,
             }}

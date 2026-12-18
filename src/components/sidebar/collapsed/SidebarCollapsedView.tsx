@@ -1,5 +1,4 @@
 import Download from 'lucide-react/icons/download';
-import Import from 'lucide-react/icons/import';
 import Inbox from 'lucide-react/icons/inbox';
 import Settings from 'lucide-react/icons/settings';
 import Trash2 from 'lucide-react/icons/trash-2';
@@ -56,9 +55,7 @@ interface SidebarCollapsedSectionsProps {
 
 interface SidebarCollapsedFooterProps {
   updateAvailable?: boolean;
-  importShortcut?: string;
   settingsShortcut?: string;
-  onOpenImport?: () => void;
   onOpenSettings?: () => void;
   onUpdateClick?: () => void;
 }
@@ -100,14 +97,6 @@ export const SidebarCollapsedView = ({
     ),
   ];
 
-  const importTooltip = (
-    <span className="flex items-center gap-3 whitespace-nowrap">
-      <span>Import tasks...</span>
-      {footer.importShortcut && (
-        <span className="font-normal text-white/70 text-xs">{footer.importShortcut}</span>
-      )}
-    </span>
-  );
   const settingsTooltip = (
     <span className="flex items-center gap-3 whitespace-nowrap">
       <span>Settings</span>
@@ -290,15 +279,6 @@ export const SidebarCollapsedView = ({
           </div>
         </div>
         <div className="flex flex-col items-center gap-1">
-          <Tooltip content={importTooltip} position="right" disabled={isAnyCollapsedItemDragging}>
-            <button
-              type="button"
-              onClick={() => footer.onOpenImport?.()}
-              className="flex size-9 shrink-0 items-center justify-center rounded-lg text-surface-500 outline-hidden transition-colors hover:bg-surface-200 focus-visible:ring-2 focus-visible:ring-primary-ink focus-visible:ring-inset dark:text-surface-400 dark:hover:bg-surface-700"
-            >
-              <Import className="h-5 w-5" />
-            </button>
-          </Tooltip>
           <Tooltip content={settingsTooltip} position="right" disabled={isAnyCollapsedItemDragging}>
             <button
               type="button"

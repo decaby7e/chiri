@@ -51,6 +51,7 @@ interface SettingsModalProps {
   onClose: () => void;
   onInstallUpdate: () => void;
   onRunOnboarding: () => void;
+  onImportTasks: () => void;
   onAddAccount: () => void;
   onEditAccount: (accountId: string) => void;
   initialCategory?: SettingsCategory;
@@ -74,6 +75,7 @@ export const SettingsModal = ({
   onClose,
   onInstallUpdate,
   onRunOnboarding,
+  onImportTasks,
   onAddAccount,
   onEditAccount,
   initialCategory,
@@ -252,7 +254,11 @@ export const SettingsModal = ({
               {currentSubtab === 'region-and-time' && <RegionAndTimeSettings />}
               {currentSubtab === 'startup-window' && <SystemSettings />}
               {currentSubtab === 'data-diagnostics' && (
-                <DataSettings onClose={onClose} onRunOnboarding={onRunOnboarding} />
+                <DataSettings
+                  onClose={onClose}
+                  onRunOnboarding={onRunOnboarding}
+                  onImportTasks={onImportTasks}
+                />
               )}
             </>
           )}

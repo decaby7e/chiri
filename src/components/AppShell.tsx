@@ -31,7 +31,6 @@ interface AppShellProps {
   sidebarCollapsed: boolean;
   sidebarWidth: number;
   onOpenSettings: () => void;
-  onOpenImport: () => void;
   onToggleSidebarCollapsed: () => void;
   onSidebarWidthChange: (width: number) => void;
   updateAvailable: boolean;
@@ -62,7 +61,6 @@ export const AppShell = ({
   sidebarCollapsed,
   sidebarWidth,
   onOpenSettings,
-  onOpenImport,
   onToggleSidebarCollapsed,
   onSidebarWidthChange,
   updateAvailable,
@@ -128,7 +126,6 @@ export const AppShell = ({
 
       <Sidebar
         onOpenSettings={onOpenSettings}
-        onOpenImport={onOpenImport}
         isCollapsed={sidebarCollapsed}
         width={sidebarWidth}
         onToggleCollapse={onToggleSidebarCollapsed}
